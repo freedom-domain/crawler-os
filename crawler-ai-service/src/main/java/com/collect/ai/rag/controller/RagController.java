@@ -7,6 +7,7 @@ import com.collect.ai.rag.dto.ChatModelRequest;
 import com.collect.ai.rag.dto.ChatModelResponse;
 import com.collect.ai.rag.dto.ModelDiscoveryRequest;
 import com.collect.ai.rag.dto.KnowledgeBaseDtos;
+import com.collect.ai.rag.dto.ModelProviderDtos;
 import com.collect.ai.rag.dto.VectorModelRequest;
 import com.collect.ai.rag.dto.VectorModelResponse;
 import com.collect.ai.rag.dto.ChunkStrategyRequest;
@@ -22,6 +23,7 @@ import com.collect.ai.rag.service.AiKnowledgeBaseService;
 import com.collect.ai.rag.service.ChatModelService;
 import com.collect.ai.rag.service.ModelDiscoveryService;
 import com.collect.ai.rag.service.RagConfigService;
+import com.collect.ai.rag.service.ModelProviderService;
 import com.collect.ai.rag.service.RagIndexRebuildTaskService;
 import com.collect.ai.rag.service.RagService;
 import com.collect.ai.rag.service.VectorModelService;
@@ -59,6 +61,7 @@ public class RagController {
     private final ChatModelService chatModelService;
     private final RerankModelService rerankModelService;
     private final ModelDiscoveryService modelDiscoveryService;
+    private final ModelProviderService modelProviderService;
     private final AiAssistantService aiAssistantService;
     private final AiAssistantRoleService aiAssistantRoleService;
     private final AiKnowledgeBaseService aiKnowledgeBaseService;
@@ -263,9 +266,10 @@ public class RagController {
             @RequestParam(defaultValue = "15") long pageSize,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String provider,
-            @RequestParam(required = false) String apiKeyStatus) {
+            @RequestParam(required = false) String apiKeyStatus,
+            @RequestParam(required = false) Long providerId) {
         requireAdmin();
-        return R.ok(vectorModelService.page(page, pageSize, keyword, provider, apiKeyStatus));
+        return R.ok(vectorModelService.page(page, pageSize, keyword, provider, apiKeyStatus, providerId));
     }
 
     @Operation(summary = "读取文档分块策略列表")
@@ -295,6 +299,70 @@ public class RagController {
     public R<Void> deleteChunkStrategy(@PathVariable Long id) {
         requireAdmin();
         chunkStrategyService.delete(id);
+        return R.ok();
+    }
+
+    @Operation(summary = "读取模型供应商列表")
+    @GetMapping("/model-providers")
+    public R<java.util.List<ModelProviderDtos.Response>> modelProviders() {
+        requireAdmin();
+        return R.ok(modelProviderService.list());
+    }
+
+    @Operation(summary = "分页查询模型供应商")
+    @GetMapping("/model-providers/page")
+    public R<IPage<ModelProviderDtos.Response>> modelProviderPage(
+            @RequestParam(defaultValue = "1") long page,
+            @RequestParam(defaultValue = "15") long pageSize,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String providerType,
+            @RequestParam(required = false) String apiKeyStatus) {
+        requireAdmin();
+        return R.ok(modelProviderService.page(page, pageSize, keyword, providerType, apiKeyStatus));
+    }
+
+    @Operation(summary = "读取模型供应商 API Key")
+    @GetMapping("/model-providers/{id}/api-key")
+    public R<String> getModelProviderApiKey(@PathVariable Long id, HttpServletResponse response) {
+        requireAdmin();
+        response.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+        response.setHeader("Pragma", "no-cache");
+        return R.ok(modelProviderService.getApiKey(id));
+    }
+
+    @Operation(summary = "更新模型供应商 API Key")
+    @PutMapping("/model-providers/{id}/api-key")
+    public R<Void> updateModelProviderApiKey(@PathVariable Long id,
+                                             @RequestBody ModelProviderDtos.Request request) {
+        requireAdmin();
+        if (request == null) {
+            throw new BizException("API Key 请求不能为空");
+        }
+        modelProviderService.updateApiKey(id, request.getApiKey());
+        return R.ok();
+    }
+
+    @Operation(summary = "创建模型供应商")
+    @PostMapping("/model-providers")
+    public R<ModelProviderDtos.Response> createModelProvider(
+            @RequestBody ModelProviderDtos.Request request) {
+        requireAdmin();
+        return R.ok(modelProviderService.create(request));
+    }
+
+    @Operation(summary = "更新模型供应商")
+    @PutMapping("/model-providers/{id}")
+    public R<ModelProviderDtos.Response> updateModelProvider(
+            @PathVariable Long id, @RequestBody ModelProviderDtos.Request request) {
+        requireAdmin();
+        return R.ok(modelProviderService.update(id, request));
+    }
+
+    @Operation(summary = "删除模型供应商")
+    @DeleteMapping("/model-providers/{id}")
+    public R<Void> deleteModelProvider(@PathVariable Long id) {
+        requireAdmin();
+        modelProviderService.delete(id);
         return R.ok();
     }
 
@@ -363,9 +431,10 @@ public class RagController {
             @RequestParam(defaultValue = "15") long pageSize,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String provider,
-            @RequestParam(required = false) String apiKeyStatus) {
+            @RequestParam(required = false) String apiKeyStatus,
+            @RequestParam(required = false) Long providerId) {
         requireAdmin();
-        return R.ok(chatModelService.page(page, pageSize, keyword, provider, apiKeyStatus));
+        return R.ok(chatModelService.page(page, pageSize, keyword, provider, apiKeyStatus, providerId));
     }
 
     @Operation(summary = "自动拉取聊天模型列表")
@@ -433,9 +502,10 @@ public class RagController {
             @RequestParam(defaultValue = "15") long pageSize,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String provider,
-            @RequestParam(required = false) String apiKeyStatus) {
+            @RequestParam(required = false) String apiKeyStatus,
+            @RequestParam(required = false) Long providerId) {
         requireAdmin();
-        return R.ok(rerankModelService.page(page, pageSize, keyword, provider, apiKeyStatus));
+        return R.ok(rerankModelService.page(page, pageSize, keyword, provider, apiKeyStatus, providerId));
     }
 
     @Operation(summary = "自动拉取重排模型列表")

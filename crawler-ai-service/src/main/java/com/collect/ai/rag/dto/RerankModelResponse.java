@@ -9,6 +9,9 @@ public class RerankModelResponse {
     @JsonSerialize(using = ToStringSerializer.class)
     private Long id;
     private String name;
+    @JsonSerialize(using = ToStringSerializer.class)
+    private Long providerId;
+    private String providerName;
     private String rerankProvider;
     private String rerankBaseUrl;
     private String rerankModel;

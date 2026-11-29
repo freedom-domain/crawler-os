@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.collect.ai.entity.AiRagChatModel;
 import com.collect.ai.entity.AiRagConfig;
+import com.collect.ai.entity.AiModelProvider;
 import com.collect.ai.mapper.AiRagChatModelMapper;
 import com.collect.ai.mapper.AiRagConfigMapper;
 import com.collect.ai.rag.dto.ChatModelRequest;
@@ -15,17 +16,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import java.net.URI;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
+import java.util.Map;
+import java.util.Objects;
 
+/** 聊天模型配置管理；服务地址、提供方类型和默认 API Key 来自所选供应商。 */
 @Service
 @RequiredArgsConstructor
 public class ChatModelService {
 
-    private static final Set<String> PROVIDERS = Set.of("ollama", "openai", "vllm");
     private static final int MIN_CONTEXT_LENGTH = 1024;
     private static final int MAX_CONTEXT_LENGTH = 2_000_000;
     private static final int DEFAULT_CONTEXT_LENGTH = 8192;
@@ -33,22 +33,22 @@ public class ChatModelService {
     private final AiRagChatModelMapper chatModelMapper;
     private final AiRagConfigMapper configMapper;
     private final RagConfigService ragConfigService;
+    private final ModelProviderService providerService;
 
     public List<ChatModelResponse> list() {
-        return chatModelMapper.selectList(
-                        new LambdaQueryWrapper<AiRagChatModel>()
-                                .orderByAsc(AiRagChatModel::getId))
-                .stream().map(ChatModelService::toResponse).toList();
+        return toResponses(chatModelMapper.selectList(
+                new LambdaQueryWrapper<AiRagChatModel>().orderByAsc(AiRagChatModel::getId)));
     }
 
     public IPage<ChatModelResponse> page(long current, long size, String keyword,
-                                         String provider, String apiKeyStatus) {
+                                         String provider, String apiKeyStatus, Long providerId) {
         LambdaQueryWrapper<AiRagChatModel> query = new LambdaQueryWrapper<AiRagChatModel>()
                 .and(StringUtils.hasText(keyword), wrapper -> wrapper
                         .like(AiRagChatModel::getName, keyword.trim())
                         .or().like(AiRagChatModel::getChatModel, keyword.trim())
                         .or().like(AiRagChatModel::getChatBaseUrl, keyword.trim()))
                 .eq(StringUtils.hasText(provider), AiRagChatModel::getChatProvider, provider)
+                .eq(providerId != null, AiRagChatModel::getProviderId, providerId)
                 .orderByAsc(AiRagChatModel::getId);
         if ("configured".equals(apiKeyStatus)) {
             query.isNotNull(AiRagChatModel::getApiKey).ne(AiRagChatModel::getApiKey, "");
@@ -56,8 +56,10 @@ public class ChatModelService {
             query.and(wrapper -> wrapper.isNull(AiRagChatModel::getApiKey)
                     .or().eq(AiRagChatModel::getApiKey, ""));
         }
-        return chatModelMapper.selectPage(new Page<>(safeCurrent(current), safeSize(size)), query)
-                .convert(ChatModelService::toResponse);
+        IPage<AiRagChatModel> records =
+                chatModelMapper.selectPage(new Page<>(safeCurrent(current), safeSize(size)), query);
+        Map<Long, String> providerNames = providerNames(records.getRecords());
+        return records.convert(model -> toResponse(model, providerNames));
     }
 
     public String getApiKey(Long id) {
@@ -82,19 +84,22 @@ public class ChatModelService {
     public ChatModelResponse create(ChatModelRequest request) {
         validate(request);
         ensureUniqueName(request.getName(), null);
-        AiRagChatModel model = fromRequest(request);
+        AiModelProvider provider = providerService.requireUsable(request.getProviderId(),
+                ModelProviderService.CHAT_PROVIDER_TYPES, "聊天模型");
+        AiRagChatModel model = fromRequest(request, provider);
         boolean makeDefault = Boolean.TRUE.equals(request.getDefaultModel())
                 || chatModelMapper.selectCount(new LambdaQueryWrapper<AiRagChatModel>()
                         .eq(AiRagChatModel::getIsDefault, true)) == 0;
         if (makeDefault) clearDefaultModel(null);
         model.setIsDefault(makeDefault);
-        model.setApiKey(request.getApiKey() == null ? "" : request.getApiKey().trim());
+        model.setApiKey(StringUtils.hasText(request.getApiKey())
+                ? request.getApiKey().trim() : nullToEmpty(provider.getApiKey()));
         model.setCreateTime(LocalDateTime.now());
         model.setUpdateTime(model.getCreateTime());
         if (chatModelMapper.insert(model) != 1) {
             throw new IllegalStateException("创建聊天模型失败");
         }
-        return toResponse(model);
+        return toResponse(model, providerNames(List.of(model)));
     }
 
     @Transactional
@@ -102,8 +107,11 @@ public class ChatModelService {
         validate(request);
         AiRagChatModel model = requireModel(id);
         ensureUniqueName(request.getName(), id);
+        AiModelProvider provider = providerService.requireUsable(request.getProviderId(),
+                ModelProviderService.CHAT_PROVIDER_TYPES, "聊天模型");
         AiRagChatModel previous = copy(model);
-        copyRequest(request, model);
+        boolean providerChanged = !Objects.equals(model.getProviderId(), provider.getId());
+        copyRequest(request, model, provider);
         if (Boolean.TRUE.equals(request.getDefaultModel())) {
             clearDefaultModel(id);
             model.setIsDefault(true);
@@ -112,6 +120,8 @@ public class ChatModelService {
             model.setApiKey("");
         } else if (StringUtils.hasText(request.getApiKey())) {
             model.setApiKey(request.getApiKey().trim());
+        } else if (providerChanged) {
+            model.setApiKey(nullToEmpty(provider.getApiKey()));
         }
         model.setUpdateTime(LocalDateTime.now());
         if (chatModelMapper.updateById(model) != 1) {
@@ -123,7 +133,7 @@ public class ChatModelService {
             chatModelMapper.updateById(previous);
             throw e;
         }
-        return toResponse(model);
+        return toResponse(model, providerNames(List.of(model)));
     }
 
     @Transactional
@@ -185,16 +195,17 @@ public class ChatModelService {
         }
     }
 
-    private static AiRagChatModel fromRequest(ChatModelRequest request) {
+    private static AiRagChatModel fromRequest(ChatModelRequest request, AiModelProvider provider) {
         AiRagChatModel model = new AiRagChatModel();
-        copyRequest(request, model);
+        copyRequest(request, model, provider);
         return model;
     }
 
-    private static void copyRequest(ChatModelRequest request, AiRagChatModel model) {
+    private static void copyRequest(ChatModelRequest request, AiRagChatModel model, AiModelProvider provider) {
         model.setName(request.getName().trim());
-        model.setChatProvider(request.getChatProvider().trim().toLowerCase(Locale.ROOT));
-        model.setChatBaseUrl(request.getChatBaseUrl().trim());
+        model.setProviderId(provider.getId());
+        model.setChatProvider(provider.getProviderType());
+        model.setChatBaseUrl(provider.getBaseUrl());
         model.setChatModel(request.getChatModel().trim());
         model.setContextLength(
                 request.getContextLength() == null ? DEFAULT_CONTEXT_LENGTH : request.getContextLength());
@@ -202,22 +213,8 @@ public class ChatModelService {
 
     private static void validate(ChatModelRequest request) {
         if (request == null || !StringUtils.hasText(request.getName())
-                || !StringUtils.hasText(request.getChatProvider())
-                || !StringUtils.hasText(request.getChatBaseUrl())
-                || !StringUtils.hasText(request.getChatModel())) {
-            throw new BizException("聊天模型名称、提供方、服务地址和模型名称不能为空");
-        }
-        if (!PROVIDERS.contains(request.getChatProvider().trim().toLowerCase(Locale.ROOT))) {
-            throw new BizException("聊天模型提供方仅支持 ollama、openai 或 vllm");
-        }
-        try {
-            URI uri = URI.create(request.getChatBaseUrl().trim());
-            if (!Set.of("http", "https").contains(uri.getScheme())
-                    || !StringUtils.hasText(uri.getHost())) {
-                throw new IllegalArgumentException();
-            }
-        } catch (IllegalArgumentException e) {
-            throw new BizException("聊天模型地址必须是有效的 HTTP 或 HTTPS URL");
+                || request.getProviderId() == null || !StringUtils.hasText(request.getChatModel())) {
+            throw new BizException("聊天模型名称、供应商和模型名称不能为空");
         }
         if (request.getContextLength() != null
                 && (request.getContextLength() < MIN_CONTEXT_LENGTH
@@ -226,7 +223,6 @@ public class ChatModelService {
         }
         if (request.getName().trim().length() > 128
                 || request.getChatModel().trim().length() > 128
-                || request.getChatBaseUrl().trim().length() > 512
                 || (request.getApiKey() != null && request.getApiKey().length() > 1024)) {
             throw new BizException("聊天模型字段长度超出限制");
         }
@@ -236,6 +232,7 @@ public class ChatModelService {
         AiRagChatModel copy = new AiRagChatModel();
         copy.setId(source.getId());
         copy.setName(source.getName());
+        copy.setProviderId(source.getProviderId());
         copy.setChatProvider(source.getChatProvider());
         copy.setChatBaseUrl(source.getChatBaseUrl());
         copy.setChatModel(source.getChatModel());
@@ -247,10 +244,21 @@ public class ChatModelService {
         return copy;
     }
 
-    private static ChatModelResponse toResponse(AiRagChatModel model) {
+    private List<ChatModelResponse> toResponses(List<AiRagChatModel> models) {
+        Map<Long, String> providerNames = providerNames(models);
+        return models.stream().map(model -> toResponse(model, providerNames)).toList();
+    }
+
+    private Map<Long, String> providerNames(List<AiRagChatModel> models) {
+        return providerService.namesByIds(models.stream().map(AiRagChatModel::getProviderId).toList());
+    }
+
+    private static ChatModelResponse toResponse(AiRagChatModel model, Map<Long, String> providerNames) {
         ChatModelResponse response = new ChatModelResponse();
         response.setId(model.getId());
         response.setName(model.getName());
+        response.setProviderId(model.getProviderId());
+        response.setProviderName(providerName(providerNames, model.getProviderId()));
         response.setChatProvider(model.getChatProvider());
         response.setChatBaseUrl(model.getChatBaseUrl());
         response.setChatModel(model.getChatModel());
@@ -259,6 +267,14 @@ public class ChatModelService {
         response.setApiKeyConfigured(StringUtils.hasText(model.getApiKey()));
         response.setDefaultModel(Boolean.TRUE.equals(model.getIsDefault()));
         return response;
+    }
+
+    private static String providerName(Map<Long, String> providerNames, Long providerId) {
+        return providerId == null ? null : providerNames.get(providerId);
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     private static long safeCurrent(long current) {

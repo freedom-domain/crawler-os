@@ -5,6 +5,7 @@ import lombok.Data;
 @Data
 public class ChatModelRequest {
     private String name;
+    private Long providerId;
     private String chatProvider;
     private String chatBaseUrl;
     private String chatModel;

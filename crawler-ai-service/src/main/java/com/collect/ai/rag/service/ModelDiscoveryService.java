@@ -1,5 +1,6 @@
 package com.collect.ai.rag.service;
 
+import com.collect.ai.entity.AiModelProvider;
 import com.collect.ai.entity.AiRagChatModel;
 import com.collect.ai.entity.AiRagRerankModel;
 import com.collect.ai.entity.AiRagVectorModel;
@@ -25,6 +26,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Function;
 
 @Service
 @RequiredArgsConstructor
@@ -39,39 +41,64 @@ public class ModelDiscoveryService {
     private final AiRagVectorModelMapper vectorModelMapper;
     private final AiRagChatModelMapper chatModelMapper;
     private final AiRagRerankModelMapper rerankModelMapper;
+    private final ModelProviderService providerService;
     private final ObjectMapper objectMapper;
 
     public List<String> discoverVectorModels(ModelDiscoveryRequest request) {
-        validateRequest(request, Set.of("ollama", "openai"));
-        String apiKey = request.getApiKey();
-        if (!StringUtils.hasText(apiKey) && request.getModelId() != null) {
-            AiRagVectorModel model = vectorModelMapper.selectById(request.getModelId());
-            if (model == null) throw new BizException("向量模型不存在");
-            apiKey = model.getApiKey();
-        }
-        return fetchModels(request.getProvider(), request.getBaseUrl(), apiKey);
+        Endpoint endpoint = resolveEndpoint(request, Set.of("ollama", "openai"), "向量模型",
+                savedModelId -> {
+                    AiRagVectorModel model = vectorModelMapper.selectById(savedModelId);
+                    if (model == null) throw new BizException("向量模型不存在");
+                    return model.getApiKey();
+                });
+        return fetchModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey());
     }
 
     public List<String> discoverChatModels(ModelDiscoveryRequest request) {
-        validateRequest(request, Set.of("ollama", "openai", "vllm"));
-        String apiKey = request.getApiKey();
-        if (!StringUtils.hasText(apiKey) && request.getModelId() != null) {
-            AiRagChatModel model = chatModelMapper.selectById(request.getModelId());
-            if (model == null) throw new BizException("聊天模型不存在");
-            apiKey = model.getApiKey();
-        }
-        return fetchModels(request.getProvider(), request.getBaseUrl(), apiKey);
+        Endpoint endpoint = resolveEndpoint(request, Set.of("ollama", "openai", "vllm"), "聊天模型",
+                savedModelId -> {
+                    AiRagChatModel model = chatModelMapper.selectById(savedModelId);
+                    if (model == null) throw new BizException("聊天模型不存在");
+                    return model.getApiKey();
+                });
+        return fetchModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey());
     }
 
     public List<String> discoverRerankModels(ModelDiscoveryRequest request) {
-        validateRerankRequest(request);
+        Endpoint endpoint = resolveEndpoint(request, ModelProviderService.RERANK_PROVIDER_TYPES, "重排模型",
+                savedModelId -> {
+                    AiRagRerankModel model = rerankModelMapper.selectById(savedModelId);
+                    if (model == null) throw new BizException("重排模型不存在");
+                    return model.getApiKey();
+                });
+        return fetchRerankModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey());
+    }
+
+    /** 拉取模型列表的目标端点：优先使用所选供应商，其次使用请求中显式给出的提供方与地址（兼容旧调用）。 */
+    private record Endpoint(String provider, String baseUrl, String apiKey) {
+    }
+
+    private Endpoint resolveEndpoint(ModelDiscoveryRequest request, Set<String> supportedTypes,
+                                     String modelKind, Function<Long, String> savedApiKey) {
+        if (request == null) {
+            throw new BizException("模型拉取请求不能为空");
+        }
+        if (request.getProviderId() != null) {
+            AiModelProvider provider = providerService.requireUsable(
+                    request.getProviderId(), supportedTypes, modelKind);
+            String apiKey = StringUtils.hasText(request.getApiKey())
+                    ? request.getApiKey() : provider.getApiKey();
+            return new Endpoint(provider.getProviderType(), provider.getBaseUrl(), apiKey);
+        }
+        validateRequest(request);
+        if (!supportedTypes.contains(request.getProvider().trim().toLowerCase(Locale.ROOT))) {
+            throw new BizException("不支持的" + modelKind + "提供方");
+        }
         String apiKey = request.getApiKey();
         if (!StringUtils.hasText(apiKey) && request.getModelId() != null) {
-            AiRagRerankModel model = rerankModelMapper.selectById(request.getModelId());
-            if (model == null) throw new BizException("重排模型不存在");
-            apiKey = model.getApiKey();
+            apiKey = savedApiKey.apply(request.getModelId());
         }
-        return fetchRerankModels(request.getProvider(), request.getBaseUrl(), apiKey);
+        return new Endpoint(request.getProvider(), request.getBaseUrl(), apiKey);
     }
 
     private List<String> fetchRerankModels(String provider, String baseUrl, String apiKey) {
@@ -135,10 +162,10 @@ public class ModelDiscoveryService {
                 baseUri.getPort(), modelsPath, null, null);
     }
 
-    private static void validateRerankRequest(ModelDiscoveryRequest request) {
+    private static void validateRequest(ModelDiscoveryRequest request) {
         if (request == null || !StringUtils.hasText(request.getProvider())
                 || !StringUtils.hasText(request.getBaseUrl())) {
-            throw new BizException("重排模型提供方和服务地址不能为空");
+            throw new BizException("模型提供方和服务地址不能为空");
         }
         if (request.getProvider().trim().length() > 32
                 || request.getBaseUrl().length() > 512
@@ -220,19 +247,5 @@ public class ModelDiscoveryService {
             if (names.size() >= 1000) break;
         }
         return new ArrayList<>(names);
-    }
-
-    private static void validateRequest(ModelDiscoveryRequest request, Set<String> providers) {
-        if (request == null || !StringUtils.hasText(request.getProvider())
-                || !StringUtils.hasText(request.getBaseUrl())) {
-            throw new BizException("模型提供方和服务地址不能为空");
-        }
-        if (!providers.contains(request.getProvider().trim().toLowerCase(Locale.ROOT))) {
-            throw new BizException("不支持的模型提供方");
-        }
-        if (request.getBaseUrl().length() > 512
-                || (request.getApiKey() != null && request.getApiKey().length() > 1024)) {
-            throw new BizException("服务地址或 API Key 长度超出限制");
-        }
     }
 }

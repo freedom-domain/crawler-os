@@ -15,6 +15,7 @@ public class AiRagRerankModel {
     private Long id;
 
     private String name;
+    private Long providerId;
     private String rerankProvider;
     private String rerankBaseUrl;
     private String rerankModel;

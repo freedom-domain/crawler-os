@@ -1,0 +1,46 @@
+export interface ModelProvider {
+  id: string
+  name: string
+  providerType: string
+  baseUrl: string
+  apiKeyConfigured: boolean
+  remark?: string
+  chatModelCount?: number
+  vectorModelCount?: number
+  rerankModelCount?: number
+}
+
+export const PROVIDER_TYPE_LABELS: Record<string, string> = {
+  openai: 'OpenAI 兼容',
+  vllm: 'vLLM（OpenAI 兼容）',
+  ollama: 'Ollama 原生 API',
+  dashscope: '阿里云 DashScope',
+  voyage: 'Voyage AI',
+  jina: 'Jina AI',
+  cohere: 'Cohere',
+  siliconflow: 'SiliconFlow'
+}
+
+/** 各类模型可选的供应商类型，与 AI 服务 ModelProviderService 的校验保持一致。 */
+export const CHAT_PROVIDER_TYPES = ['openai', 'vllm', 'ollama']
+export const VECTOR_PROVIDER_TYPES = ['openai', 'ollama']
+export const RERANK_PROVIDER_TYPES = ['openai', 'dashscope', 'voyage', 'jina', 'cohere', 'siliconflow']
+export const ALL_PROVIDER_TYPES = [
+  'openai', 'vllm', 'ollama', 'dashscope', 'voyage', 'jina', 'cohere', 'siliconflow'
+]
+
+export const providerTypeLabel = (providerType: string) =>
+  PROVIDER_TYPE_LABELS[providerType] || providerType
+
+export const providerTypeOptions = (types: string[] = ALL_PROVIDER_TYPES) =>
+  types.map(type => ({ value: type, label: PROVIDER_TYPE_LABELS[type] || type }))
+
+export const providerOptionLabel = (provider: Pick<ModelProvider, 'name' | 'providerType'>) =>
+  `${provider.name}（${providerTypeLabel(provider.providerType)}）`
+
+/** 后端主键为 Long 且按字符串下发，这里只做纯数字校验，避免精度丢失。 */
+export const exactProviderId = (id: unknown): string => {
+  if (typeof id === 'string' && /^\d+$/.test(id)) return id
+  if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) return String(id)
+  throw new Error('供应商 ID 精度无效，请刷新页面后重试')
+}

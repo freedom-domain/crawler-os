@@ -3,6 +3,7 @@ package com.collect.ai.rag.service;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.collect.ai.entity.AiModelProvider;
 import com.collect.ai.entity.AiRagConfig;
 import com.collect.ai.entity.AiRagVectorModel;
 import com.collect.ai.mapper.AiRagConfigMapper;
@@ -15,37 +16,35 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import java.net.URI;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
+import java.util.Map;
+import java.util.Objects;
 
+/** 向量模型配置管理；Embedding 地址、提供方类型和默认 API Key 来自所选供应商。 */
 @Service
 @RequiredArgsConstructor
 public class VectorModelService {
 
-    private static final Set<String> PROVIDERS = Set.of("ollama", "openai");
-
     private final AiRagVectorModelMapper vectorModelMapper;
     private final AiRagConfigMapper configMapper;
     private final RagConfigService ragConfigService;
+    private final ModelProviderService providerService;
 
     public List<VectorModelResponse> list() {
-        return vectorModelMapper.selectList(
-                        new LambdaQueryWrapper<AiRagVectorModel>()
-                                .orderByAsc(AiRagVectorModel::getId))
-                .stream().map(this::toResponse).toList();
+        return toResponses(vectorModelMapper.selectList(
+                new LambdaQueryWrapper<AiRagVectorModel>().orderByAsc(AiRagVectorModel::getId)));
     }
 
     public IPage<VectorModelResponse> page(long current, long size, String keyword,
-                                           String provider, String apiKeyStatus) {
+                                           String provider, String apiKeyStatus, Long providerId) {
         LambdaQueryWrapper<AiRagVectorModel> query = new LambdaQueryWrapper<AiRagVectorModel>()
                 .and(StringUtils.hasText(keyword), wrapper -> wrapper
                         .like(AiRagVectorModel::getName, keyword.trim())
                         .or().like(AiRagVectorModel::getEmbeddingModel, keyword.trim())
                         .or().like(AiRagVectorModel::getEmbeddingBaseUrl, keyword.trim()))
                 .eq(StringUtils.hasText(provider), AiRagVectorModel::getEmbeddingProvider, provider)
+                .eq(providerId != null, AiRagVectorModel::getProviderId, providerId)
                 .orderByAsc(AiRagVectorModel::getId);
         if ("configured".equals(apiKeyStatus)) {
             query.isNotNull(AiRagVectorModel::getApiKey).ne(AiRagVectorModel::getApiKey, "");
@@ -53,8 +52,10 @@ public class VectorModelService {
             query.and(wrapper -> wrapper.isNull(AiRagVectorModel::getApiKey)
                     .or().eq(AiRagVectorModel::getApiKey, ""));
         }
-        return vectorModelMapper.selectPage(new Page<>(safeCurrent(current), safeSize(size)), query)
-                .convert(this::toResponse);
+        IPage<AiRagVectorModel> records =
+                vectorModelMapper.selectPage(new Page<>(safeCurrent(current), safeSize(size)), query);
+        Map<Long, String> providerNames = providerNames(records.getRecords());
+        return records.convert(model -> toResponse(model, providerNames));
     }
 
     public String getApiKey(Long id) {
@@ -79,15 +80,18 @@ public class VectorModelService {
     public VectorModelResponse create(VectorModelRequest request) {
         validate(request);
         ensureUniqueName(request.getName(), null);
+        AiModelProvider provider = providerService.requireUsable(request.getProviderId(),
+                ModelProviderService.VECTOR_PROVIDER_TYPES, "向量模型");
         AiRagVectorModel model = new AiRagVectorModel();
-        copyRequest(request, model);
-        model.setApiKey(StringUtils.hasText(request.getApiKey()) ? request.getApiKey().trim() : "");
+        copyRequest(request, model, provider);
+        model.setApiKey(StringUtils.hasText(request.getApiKey())
+                ? request.getApiKey().trim() : nullToEmpty(provider.getApiKey()));
         model.setCreateTime(LocalDateTime.now());
         model.setUpdateTime(model.getCreateTime());
         if (vectorModelMapper.insert(model) != 1) {
             throw new IllegalStateException("创建向量模型失败");
         }
-        return toResponse(model);
+        return toResponse(model, providerNames(List.of(model)));
     }
 
     @Transactional
@@ -95,12 +99,17 @@ public class VectorModelService {
         validate(request);
         AiRagVectorModel model = requireModel(id);
         ensureUniqueName(request.getName(), id);
+        AiModelProvider provider = providerService.requireUsable(request.getProviderId(),
+                ModelProviderService.VECTOR_PROVIDER_TYPES, "向量模型");
         AiRagVectorModel previous = copy(model);
-        copyRequest(request, model);
+        boolean providerChanged = !Objects.equals(model.getProviderId(), provider.getId());
+        copyRequest(request, model, provider);
         if (Boolean.TRUE.equals(request.getClearApiKey())) {
             model.setApiKey("");
         } else if (StringUtils.hasText(request.getApiKey())) {
             model.setApiKey(request.getApiKey().trim());
+        } else if (providerChanged) {
+            model.setApiKey(nullToEmpty(provider.getApiKey()));
         }
         model.setUpdateTime(LocalDateTime.now());
         if (vectorModelMapper.updateById(model) != 1) {
@@ -112,7 +121,7 @@ public class VectorModelService {
             vectorModelMapper.updateById(previous);
             throw e;
         }
-        return toResponse(model);
+        return toResponse(model, providerNames(List.of(model)));
     }
 
     @Transactional
@@ -147,10 +156,11 @@ public class VectorModelService {
         }
     }
 
-    private void copyRequest(VectorModelRequest request, AiRagVectorModel model) {
+    private void copyRequest(VectorModelRequest request, AiRagVectorModel model, AiModelProvider provider) {
         model.setName(request.getName().trim());
-        model.setEmbeddingProvider(request.getEmbeddingProvider().trim().toLowerCase(Locale.ROOT));
-        model.setEmbeddingBaseUrl(request.getEmbeddingBaseUrl().trim());
+        model.setProviderId(provider.getId());
+        model.setEmbeddingProvider(provider.getProviderType());
+        model.setEmbeddingBaseUrl(provider.getBaseUrl());
         model.setEmbeddingModel(request.getEmbeddingModel().trim());
         model.setDimensions(request.getDimensions());
         model.setTopK(request.getTopK());
@@ -159,26 +169,12 @@ public class VectorModelService {
 
     private static void validate(VectorModelRequest request) {
         if (request == null || !StringUtils.hasText(request.getName())
-                || !StringUtils.hasText(request.getEmbeddingProvider())
-                || !StringUtils.hasText(request.getEmbeddingBaseUrl())
+                || request.getProviderId() == null
                 || !StringUtils.hasText(request.getEmbeddingModel())) {
-            throw new BizException("向量模型名称、提供方、服务地址和模型名称不能为空");
-        }
-        if (!PROVIDERS.contains(request.getEmbeddingProvider().trim().toLowerCase(Locale.ROOT))) {
-            throw new BizException("向量模型提供方仅支持 ollama 或 openai");
-        }
-        try {
-            URI uri = URI.create(request.getEmbeddingBaseUrl().trim());
-            if (!Set.of("http", "https").contains(uri.getScheme())
-                    || !StringUtils.hasText(uri.getHost())) {
-                throw new IllegalArgumentException();
-            }
-        } catch (IllegalArgumentException e) {
-            throw new BizException("Embedding 地址必须是有效的 HTTP 或 HTTPS URL");
+            throw new BizException("向量模型名称、供应商和模型名称不能为空");
         }
         if (request.getName().trim().length() > 128
                 || request.getEmbeddingModel().trim().length() > 128
-                || request.getEmbeddingBaseUrl().trim().length() > 512
                 || (request.getApiKey() != null && request.getApiKey().length() > 1024)) {
             throw new BizException("向量模型字段长度超出限制");
         }
@@ -197,6 +193,7 @@ public class VectorModelService {
         AiRagVectorModel copy = new AiRagVectorModel();
         copy.setId(source.getId());
         copy.setName(source.getName());
+        copy.setProviderId(source.getProviderId());
         copy.setEmbeddingProvider(source.getEmbeddingProvider());
         copy.setEmbeddingBaseUrl(source.getEmbeddingBaseUrl());
         copy.setEmbeddingModel(source.getEmbeddingModel());
@@ -209,10 +206,21 @@ public class VectorModelService {
         return copy;
     }
 
-    private VectorModelResponse toResponse(AiRagVectorModel model) {
+    private List<VectorModelResponse> toResponses(List<AiRagVectorModel> models) {
+        Map<Long, String> providerNames = providerNames(models);
+        return models.stream().map(model -> toResponse(model, providerNames)).toList();
+    }
+
+    private Map<Long, String> providerNames(List<AiRagVectorModel> models) {
+        return providerService.namesByIds(models.stream().map(AiRagVectorModel::getProviderId).toList());
+    }
+
+    private static VectorModelResponse toResponse(AiRagVectorModel model, Map<Long, String> providerNames) {
         VectorModelResponse response = new VectorModelResponse();
         response.setId(model.getId());
         response.setName(model.getName());
+        response.setProviderId(model.getProviderId());
+        response.setProviderName(providerName(providerNames, model.getProviderId()));
         response.setEmbeddingProvider(model.getEmbeddingProvider());
         response.setEmbeddingBaseUrl(model.getEmbeddingBaseUrl());
         response.setEmbeddingModel(model.getEmbeddingModel());
@@ -221,6 +229,14 @@ public class VectorModelService {
         response.setTopK(model.getTopK());
         response.setMaxTokens(model.getMaxTokens());
         return response;
+    }
+
+    private static String providerName(Map<Long, String> providerNames, Long providerId) {
+        return providerId == null ? null : providerNames.get(providerId);
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     private static long safeCurrent(long current) {

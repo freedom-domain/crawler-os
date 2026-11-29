@@ -9,6 +9,9 @@ public class ChatModelResponse {
     @JsonSerialize(using = ToStringSerializer.class)
     private Long id;
     private String name;
+    @JsonSerialize(using = ToStringSerializer.class)
+    private Long providerId;
+    private String providerName;
     private String chatProvider;
     private String chatBaseUrl;
     private String chatModel;

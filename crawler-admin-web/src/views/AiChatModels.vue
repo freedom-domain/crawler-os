@@ -25,10 +25,13 @@
             placeholder="搜索配置名称、模型名称或服务地址"
             @keyup.enter="searchModels"
           />
-          <el-select v-model="providerFilter" clearable placeholder="全部提供方">
-            <el-option label="OpenAI 兼容" value="openai" />
-            <el-option label="vLLM" value="vllm" />
-            <el-option label="Ollama" value="ollama" />
+          <el-select v-model="providerFilter" clearable filterable placeholder="全部供应商">
+            <el-option
+              v-for="provider in providerOptions"
+              :key="provider.id"
+              :label="providerOptionLabel(provider)"
+              :value="provider.id"
+            />
           </el-select>
           <el-select v-model="apiKeyFilter" clearable placeholder="全部 API Key 状态">
             <el-option label="已配置" value="configured" />
@@ -43,8 +46,8 @@
             <el-table :data="models" empty-text="暂无聊天模型" stripe resizable border>
               <el-table-column prop="name" label="配置名称" min-width="240" show-overflow-tooltip resizable />
               <el-table-column prop="chatModel" label="模型名称" min-width="180" show-overflow-tooltip resizable />
-              <el-table-column label="提供方" min-width="110" resizable>
-                <template #default="{ row }">{{ providerLabel(row.chatProvider) }}</template>
+              <el-table-column label="供应商" min-width="170" show-overflow-tooltip resizable>
+                <template #default="{ row }">{{ row.providerName || '未绑定供应商' }}</template>
               </el-table-column>
               <el-table-column label="默认模型" width="100" align="center" resizable>
                 <template #default="{ row }">
@@ -101,15 +104,24 @@
           <el-form-item label="配置名称" prop="name">
             <el-input v-model="form.name" maxlength="128" />
           </el-form-item>
-          <el-form-item label="服务提供方" prop="chatProvider">
-            <el-select v-model="form.chatProvider" @change="clearDiscoveredModels">
-              <el-option label="OpenAI 兼容 API" value="openai" />
-              <el-option label="vLLM（OpenAI 兼容 API）" value="vllm" />
-              <el-option label="Ollama 原生 API" value="ollama" />
+          <el-form-item label="供应商" prop="providerId">
+            <el-select
+              v-model="form.providerId"
+              filterable
+              placeholder="请选择供应商"
+              @change="clearDiscoveredModels"
+            >
+              <el-option
+                v-for="provider in providerOptions"
+                :key="provider.id"
+                :label="providerOptionLabel(provider)"
+                :value="provider.id"
+              />
             </el-select>
-          </el-form-item>
-          <el-form-item label="服务地址" prop="chatBaseUrl">
-            <el-input v-model="form.chatBaseUrl" placeholder="http://host:port/v1" @change="clearDiscoveredModels" />
+            <small v-if="selectedProvider" class="field-hint">
+              {{ providerTypeLabel(selectedProvider.providerType) }} · {{ selectedProvider.baseUrl }}
+            </small>
+            <small v-else class="field-hint">服务地址与 API Key 来自所选供应商，可先切换到“供应商管理”新增。</small>
           </el-form-item>
           <el-form-item label="模型名称" prop="chatModel">
             <div class="model-picker">
@@ -184,15 +196,20 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'elem
 import { Delete, Edit, Star } from '@element-plus/icons-vue'
 import {
   createChatModel, deleteChatModel, discoverChatModels, getChatModelApiKey, getChatModelPage, updateChatModel,
-  updateChatModelApiKey
+  updateChatModelApiKey, getModelProviders
 } from '@/api'
 import TableRowActions, { type TableRowAction } from '@/components/TableRowActions.vue'
+import {
+  CHAT_PROVIDER_TYPES, providerOptionLabel, providerTypeLabel, type ModelProvider
+} from '@/utils/modelProviders'
 
 defineProps<{ embedded?: boolean }>()
 
 interface ChatModel {
   id: string
   name: string
+  providerId?: string
+  providerName?: string
   chatProvider: string
   chatBaseUrl: string
   chatModel: string
@@ -203,8 +220,7 @@ interface ChatModel {
 
 const emptyModel = () => ({
   name: '',
-  chatProvider: 'openai',
-  chatBaseUrl: '',
+  providerId: '',
   chatModel: '',
   contextLength: 8192,
   defaultModel: false,
@@ -219,6 +235,11 @@ const total = ref(0)
 const searchKeyword = ref('')
 const providerFilter = ref('')
 const apiKeyFilter = ref('')
+const providers = ref<ModelProvider[]>([])
+const providerOptions = computed(() =>
+  providers.value.filter(provider => CHAT_PROVIDER_TYPES.includes(provider.providerType)))
+const selectedProvider = computed(() =>
+  providerOptions.value.find(provider => provider.id === form.providerId) || null)
 const form = reactive(emptyModel())
 const formRef = ref<FormInstance>()
 const loading = ref(false)
@@ -248,27 +269,10 @@ const rowActions = (model: ChatModel): TableRowAction[] => [
   { command: 'edit', label: '编辑', icon: Edit },
   { command: 'delete', label: '删除', icon: Delete, danger: true }
 ]
-const validUrl = (_rule: unknown, value: string, callback: (error?: Error) => void) => {
-  try {
-    const url = new URL(value)
-    if (url.protocol === 'http:' || url.protocol === 'https:') return callback()
-  } catch {
-    // Validation below reports malformed URLs.
-  }
-  callback(new Error('请输入有效的 HTTP 或 HTTPS 地址'))
-}
-
 const rules: FormRules = {
   name: [{ required: true, message: '请输入配置名称', trigger: 'blur' }],
-  chatProvider: [{ required: true, message: '请选择服务提供方', trigger: 'change' }],
-  chatBaseUrl: [{ required: true, validator: validUrl, trigger: 'blur' }],
+  providerId: [{ required: true, message: '请选择供应商', trigger: 'change' }],
   chatModel: [{ required: true, message: '请输入模型名称', trigger: 'blur' }]
-}
-
-const providerLabel = (provider: string) => {
-  if (provider === 'ollama') return 'Ollama'
-  if (provider === 'vllm') return 'vLLM'
-  return 'OpenAI 兼容'
 }
 
 const searchModels = () => {
@@ -297,7 +301,7 @@ const loadModels = async () => {
       page: page.value,
       pageSize: pageSize.value,
       keyword: searchKeyword.value.trim() || undefined,
-      provider: providerFilter.value || undefined,
+      providerId: providerFilter.value || undefined,
       apiKeyStatus: apiKeyFilter.value || undefined
     })
     if (response) {
@@ -331,7 +335,7 @@ const openEdit = (model: ChatModel) => {
   editingId.value = model.id
   apiKeyConfigured.value = model.apiKeyConfigured
   availableModels.value = []
-  Object.assign(form, { ...model, apiKey: '', clearApiKey: false })
+  Object.assign(form, { ...model, providerId: model.providerId || '', apiKey: '', clearApiKey: false })
   dialogVisible.value = true
 }
 
@@ -340,13 +344,12 @@ const clearDiscoveredModels = () => {
 }
 
 const discoverModels = async () => {
-  if (!await formRef.value?.validateField(['chatProvider', 'chatBaseUrl']).then(() => true).catch(() => false)) return
+  if (!await formRef.value?.validateField(['providerId']).then(() => true).catch(() => false)) return
   discovering.value = true
   try {
     const response: any = await discoverChatModels({
       modelId: editingId.value,
-      provider: form.chatProvider,
-      baseUrl: form.chatBaseUrl,
+      providerId: form.providerId || undefined,
       apiKey: form.apiKey
     })
     if (!response) return
@@ -412,8 +415,7 @@ const setDefaultModel = async (model: ChatModel) => {
   try {
     const response = await updateChatModel(model.id, {
       name: model.name,
-      chatProvider: model.chatProvider,
-      chatBaseUrl: model.chatBaseUrl,
+      providerId: model.providerId,
       chatModel: model.chatModel,
       contextLength: model.contextLength,
       defaultModel: true
@@ -473,7 +475,19 @@ const copyApiKey = async () => {
   }
 }
 
-onMounted(loadModels)
+const loadProviders = async () => {
+  try {
+    const response: any = await getModelProviders()
+    if (response) providers.value = response.data || []
+  } catch {
+    ElMessage.error('加载供应商列表失败')
+  }
+}
+
+onMounted(() => {
+  void loadProviders()
+  void loadModels()
+})
 </script>
 
 <style scoped>

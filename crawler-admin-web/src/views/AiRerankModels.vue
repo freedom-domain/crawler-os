@@ -25,7 +25,14 @@
             placeholder="搜索配置名称、模型名称或服务地址"
             @keyup.enter="searchModels"
           />
-          <el-input v-model="providerFilter" clearable placeholder="提供方" @keyup.enter="searchModels" />
+          <el-select v-model="providerFilter" clearable filterable placeholder="全部供应商">
+            <el-option
+              v-for="provider in providerOptions"
+              :key="provider.id"
+              :label="providerOptionLabel(provider)"
+              :value="provider.id"
+            />
+          </el-select>
           <el-select v-model="apiKeyFilter" clearable placeholder="全部 API Key 状态">
             <el-option label="已配置" value="configured" />
             <el-option label="未配置" value="unconfigured" />
@@ -38,7 +45,9 @@
           <div class="table-scroll-wrapper model-table-scroll">
             <el-table :data="models" empty-text="暂无重排模型" stripe resizable border>
               <el-table-column prop="name" label="配置名称" min-width="200" show-overflow-tooltip />
-              <el-table-column prop="rerankProvider" label="提供方" min-width="120" show-overflow-tooltip />
+              <el-table-column label="供应商" min-width="170" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.providerName || '未绑定供应商' }}</template>
+              </el-table-column>
               <el-table-column prop="rerankModel" label="模型名称" min-width="180" show-overflow-tooltip />
               <el-table-column prop="rerankBaseUrl" label="API 地址" min-width="220" show-overflow-tooltip />
               <el-table-column label="API Key" min-width="110">
@@ -86,30 +95,24 @@
           <el-form-item label="配置名称" prop="name">
             <el-input v-model="form.name" maxlength="128" />
           </el-form-item>
-          <el-form-item label="服务提供方" prop="rerankProvider">
+          <el-form-item label="供应商" prop="providerId">
             <el-select
-              v-model="form.rerankProvider"
+              v-model="form.providerId"
               filterable
-              allow-create
-              default-first-option
-              placeholder="选择或输入服务提供方"
+              placeholder="请选择供应商"
               @change="clearDiscoveredModels"
             >
-              <el-option label="Jina" value="jina" />
-              <el-option label="Cohere" value="cohere" />
-              <el-option label="SiliconFlow" value="siliconflow" />
-              <el-option label="DashScope" value="dashscope" />
-              <el-option label="Voyage AI" value="voyage" />
+              <el-option
+                v-for="provider in providerOptions"
+                :key="provider.id"
+                :label="providerOptionLabel(provider)"
+                :value="provider.id"
+              />
             </el-select>
-          </el-form-item>
-          <el-form-item label="服务地址（根地址或接口地址）" prop="rerankBaseUrl">
-            <el-input
-              v-model="form.rerankBaseUrl"
-              maxlength="512"
-              placeholder="https://api.example.com"
-              @change="clearDiscoveredModels"
-            />
-            <small class="field-hint">可填写服务根地址、版本地址（如 /v1）或完整 /rerank 接口地址，系统会自动补全接口路径。</small>
+            <small v-if="selectedProvider" class="field-hint">
+              {{ providerTypeLabel(selectedProvider.providerType) }} · {{ selectedProvider.baseUrl }}
+            </small>
+            <small v-else class="field-hint">服务地址与 API Key 来自所选供应商，可先切换到“供应商管理”新增。</small>
           </el-form-item>
           <el-form-item label="模型名称" prop="rerankModel">
             <div class="model-picker">
@@ -180,14 +183,20 @@ import {
   getRerankModelApiKey,
   getRerankModelPage,
   updateRerankModel,
-  updateRerankModelApiKey
+  updateRerankModelApiKey,
+  getModelProviders
 } from '@/api'
+import {
+  RERANK_PROVIDER_TYPES, providerOptionLabel, providerTypeLabel, type ModelProvider
+} from '@/utils/modelProviders'
 
 defineProps<{ embedded?: boolean }>()
 
 interface RerankModel {
   id: string
   name: string
+  providerId?: string
+  providerName?: string
   rerankProvider: string
   rerankBaseUrl: string
   rerankModel: string
@@ -196,8 +205,7 @@ interface RerankModel {
 
 const emptyModel = () => ({
   name: '',
-  rerankProvider: '',
-  rerankBaseUrl: '',
+  providerId: '',
   rerankModel: '',
   apiKey: '',
   clearApiKey: false
@@ -210,6 +218,11 @@ const total = ref(0)
 const searchKeyword = ref('')
 const providerFilter = ref('')
 const apiKeyFilter = ref('')
+const providers = ref<ModelProvider[]>([])
+const providerOptions = computed(() =>
+  providers.value.filter(provider => RERANK_PROVIDER_TYPES.includes(provider.providerType)))
+const selectedProvider = computed(() =>
+  providerOptions.value.find(provider => provider.id === form.providerId) || null)
 const form = reactive(emptyModel())
 const formRef = ref<FormInstance>()
 const loading = ref(false)
@@ -234,20 +247,9 @@ const rowActions: TableRowAction[] = [
   { command: 'delete', label: '删除', icon: Delete, danger: true }
 ]
 
-const validUrl = (_rule: unknown, value: string, callback: (error?: Error) => void) => {
-  try {
-    const url = new URL(value)
-    if (url.protocol === 'http:' || url.protocol === 'https:') return callback()
-  } catch {
-    // Let the validation error below report malformed URLs.
-  }
-  callback(new Error('请输入有效的 HTTP 或 HTTPS 地址'))
-}
-
 const rules: FormRules = {
   name: [{ required: true, message: '请输入配置名称', trigger: 'blur' }],
-  rerankProvider: [{ required: true, message: '请输入服务提供方', trigger: 'blur' }],
-  rerankBaseUrl: [{ required: true, validator: validUrl, trigger: 'blur' }],
+  providerId: [{ required: true, message: '请选择供应商', trigger: 'change' }],
   rerankModel: [{ required: true, message: '请输入模型名称', trigger: 'blur' }]
 }
 
@@ -258,7 +260,7 @@ const loadModels = async () => {
       page: page.value,
       pageSize: pageSize.value,
       keyword: searchKeyword.value.trim() || undefined,
-      provider: providerFilter.value.trim() || undefined,
+      providerId: providerFilter.value || undefined,
       apiKeyStatus: apiKeyFilter.value || undefined
     })
     if (response) {
@@ -290,8 +292,7 @@ const openEdit = (model: RerankModel) => {
   apiKeyConfigured.value = model.apiKeyConfigured
   Object.assign(form, {
     name: model.name,
-    rerankProvider: model.rerankProvider,
-    rerankBaseUrl: model.rerankBaseUrl,
+    providerId: model.providerId || '',
     rerankModel: model.rerankModel,
     apiKey: '',
     clearApiKey: false
@@ -305,14 +306,13 @@ const clearDiscoveredModels = () => {
 }
 
 const discoverModels = async () => {
-  if (!await formRef.value?.validateField(['rerankProvider', 'rerankBaseUrl'])
+  if (!await formRef.value?.validateField(['providerId'])
     .then(() => true).catch(() => false)) return
   discovering.value = true
   try {
     const response: any = await discoverRerankModels({
       modelId: editingId.value,
-      provider: form.rerankProvider,
-      baseUrl: form.rerankBaseUrl,
+      providerId: form.providerId || undefined,
       apiKey: form.apiKey
     })
     if (!response) return
@@ -429,7 +429,19 @@ const saveApiKey = async () => {
   }
 }
 
-onMounted(loadModels)
+const loadProviders = async () => {
+  try {
+    const response: any = await getModelProviders()
+    if (response) providers.value = response.data || []
+  } catch {
+    ElMessage.error('加载供应商列表失败')
+  }
+}
+
+onMounted(() => {
+  void loadProviders()
+  void loadModels()
+})
 </script>
 
 <style scoped>

@@ -25,9 +25,13 @@
             placeholder="搜索配置名称、模型名称或服务地址"
             @keyup.enter="searchModels"
           />
-          <el-select v-model="providerFilter" clearable placeholder="全部提供方">
-            <el-option label="Ollama" value="ollama" />
-            <el-option label="OpenAI 兼容" value="openai" />
+          <el-select v-model="providerFilter" clearable filterable placeholder="全部供应商">
+            <el-option
+              v-for="provider in providerOptions"
+              :key="provider.id"
+              :label="providerOptionLabel(provider)"
+              :value="provider.id"
+            />
           </el-select>
           <el-select v-model="apiKeyFilter" clearable placeholder="全部 API Key 状态">
             <el-option label="已配置" value="configured" />
@@ -41,11 +45,10 @@
           <div class="table-scroll-wrapper model-table-scroll">
             <el-table :data="models" empty-text="暂无向量模型" stripe resizable border>
               <el-table-column prop="name" label="配置名称" min-width="240" show-overflow-tooltip resizable />
-              <el-table-column label="提供方" min-width="110" resizable>
-                <template #default="{ row }">
-                  {{ row.embeddingProvider === 'ollama' ? 'Ollama' : 'OpenAI 兼容' }}
-                </template>
+              <el-table-column label="供应商" min-width="170" show-overflow-tooltip resizable>
+                <template #default="{ row }">{{ row.providerName || '未绑定供应商' }}</template>
               </el-table-column>
+              <el-table-column prop="embeddingBaseUrl" label="服务地址" min-width="200" show-overflow-tooltip resizable />
               <el-table-column prop="embeddingModel" label="模型名称" min-width="180" show-overflow-tooltip resizable />
               <el-table-column label="API Key" min-width="100" resizable>
                 <template #default="{ row }">
@@ -99,18 +102,24 @@
           <el-form-item label="配置名称" prop="name">
             <el-input v-model="form.name" maxlength="128" />
           </el-form-item>
-          <el-form-item label="服务提供方" prop="embeddingProvider">
-            <el-select v-model="form.embeddingProvider" @change="clearDiscoveredModels">
-              <el-option label="Ollama 原生 API" value="ollama" />
-              <el-option label="OpenAI 兼容 API" value="openai" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="服务地址" prop="embeddingBaseUrl">
-            <el-input
-              v-model="form.embeddingBaseUrl"
-              :placeholder="form.embeddingProvider === 'ollama' ? 'http://host:11434' : 'http://host:port/v1'"
+          <el-form-item label="供应商" prop="providerId">
+            <el-select
+              v-model="form.providerId"
+              filterable
+              placeholder="请选择供应商"
               @change="clearDiscoveredModels"
-            />
+            >
+              <el-option
+                v-for="provider in providerOptions"
+                :key="provider.id"
+                :label="providerOptionLabel(provider)"
+                :value="provider.id"
+              />
+            </el-select>
+            <small v-if="selectedProvider" class="form-tip">
+              {{ providerTypeLabel(selectedProvider.providerType) }} · {{ selectedProvider.baseUrl }}
+            </small>
+            <small v-else class="form-tip">服务地址与 API Key 来自所选供应商，可先切换到“供应商管理”新增。</small>
           </el-form-item>
           <el-form-item label="模型名称" prop="embeddingModel">
             <div class="model-picker">
@@ -188,15 +197,20 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'elem
 import { Delete, Edit } from '@element-plus/icons-vue'
 import {
   createVectorModel, deleteVectorModel, discoverVectorModels, getVectorModelApiKey,
-  getVectorModelPage, updateVectorModel, updateVectorModelApiKey
+  getVectorModelPage, updateVectorModel, updateVectorModelApiKey, getModelProviders
 } from '@/api'
 import TableRowActions, { type TableRowAction } from '@/components/TableRowActions.vue'
+import {
+  VECTOR_PROVIDER_TYPES, providerOptionLabel, providerTypeLabel, type ModelProvider
+} from '@/utils/modelProviders'
 
 defineProps<{ embedded?: boolean }>()
 
 interface VectorModel {
   id: string
   name: string
+  providerId?: string
+  providerName?: string
   embeddingProvider: string
   embeddingBaseUrl: string
   embeddingModel: string
@@ -208,8 +222,7 @@ interface VectorModel {
 
 const emptyModel = () => ({
   name: '',
-  embeddingProvider: 'ollama',
-  embeddingBaseUrl: '',
+  providerId: '',
   embeddingModel: '',
   apiKey: '',
   clearApiKey: false,
@@ -225,6 +238,11 @@ const total = ref(0)
 const searchKeyword = ref('')
 const providerFilter = ref('')
 const apiKeyFilter = ref('')
+const providers = ref<ModelProvider[]>([])
+const providerOptions = computed(() =>
+  providers.value.filter(provider => VECTOR_PROVIDER_TYPES.includes(provider.providerType)))
+const selectedProvider = computed(() =>
+  providerOptions.value.find(provider => provider.id === form.providerId) || null)
 const form = reactive(emptyModel())
 const formRef = ref<FormInstance>()
 const loading = ref(false)
@@ -247,20 +265,9 @@ const rowActions: TableRowAction[] = [
   { command: 'edit', label: '编辑', icon: Edit },
   { command: 'delete', label: '删除', icon: Delete, danger: true }
 ]
-const validUrl = (_rule: unknown, value: string, callback: (error?: Error) => void) => {
-  try {
-    const url = new URL(value)
-    if (url.protocol === 'http:' || url.protocol === 'https:') return callback()
-  } catch {
-    // Validation below reports malformed URLs.
-  }
-  callback(new Error('请输入有效的 HTTP 或 HTTPS 地址'))
-}
-
 const rules: FormRules = {
   name: [{ required: true, message: '请输入配置名称', trigger: 'blur' }],
-  embeddingProvider: [{ required: true, message: '请选择服务提供方', trigger: 'change' }],
-  embeddingBaseUrl: [{ required: true, validator: validUrl, trigger: 'blur' }],
+  providerId: [{ required: true, message: '请选择供应商', trigger: 'change' }],
   embeddingModel: [{ required: true, message: '请输入模型名称', trigger: 'blur' }],
   dimensions: [{ required: true, type: 'number', min: 1, message: '向量维度必须大于 0', trigger: 'change' }],
   topK: [{ required: true, type: 'number', min: 1, max: 20, message: 'Top K 范围为 1–20', trigger: 'change' }],
@@ -273,7 +280,7 @@ const loadModels = async () => {
       page: page.value,
       pageSize: pageSize.value,
       keyword: searchKeyword.value.trim() || undefined,
-      provider: providerFilter.value || undefined,
+      providerId: providerFilter.value || undefined,
       apiKeyStatus: apiKeyFilter.value || undefined
     })
     if (response) {
@@ -306,8 +313,7 @@ const openEdit = (model: VectorModel) => {
   availableModels.value = []
   Object.assign(form, {
     name: model.name,
-    embeddingProvider: model.embeddingProvider,
-    embeddingBaseUrl: model.embeddingBaseUrl,
+    providerId: model.providerId || '',
     embeddingModel: model.embeddingModel,
     apiKey: '',
     clearApiKey: false,
@@ -336,13 +342,12 @@ const searchModels = () => {
 }
 
 const discoverModels = async () => {
-  if (!await formRef.value?.validateField(['embeddingProvider', 'embeddingBaseUrl']).then(() => true).catch(() => false)) return
+  if (!await formRef.value?.validateField(['providerId']).then(() => true).catch(() => false)) return
   discovering.value = true
   try {
     const response: any = await discoverVectorModels({
       modelId: editingId.value,
-      provider: form.embeddingProvider,
-      baseUrl: form.embeddingBaseUrl,
+      providerId: form.providerId || undefined,
       apiKey: form.apiKey
     })
     if (!response) return
@@ -446,7 +451,19 @@ const saveApiKey = async () => {
   }
 }
 
-onMounted(loadModels)
+const loadProviders = async () => {
+  try {
+    const response: any = await getModelProviders()
+    if (response) providers.value = response.data || []
+  } catch {
+    ElMessage.error('加载供应商列表失败')
+  }
+}
+
+onMounted(() => {
+  void loadProviders()
+  void loadModels()
+})
 </script>
 
 <style scoped>

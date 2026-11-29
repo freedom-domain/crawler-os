@@ -3,10 +3,13 @@
     <div class="page-header">
       <div>
         <h2>模型管理</h2>
-        <p>统一管理大语言模型、向量模型和重排模型配置。</p>
+        <p>统一管理供应商以及大语言模型、向量模型和重排模型配置。</p>
       </div>
     </div>
     <el-tabs :model-value="activeTab" @tab-change="changeTab">
+      <el-tab-pane label="供应商管理" name="provider" lazy>
+        <AiModelProviders embedded />
+      </el-tab-pane>
       <el-tab-pane label="大语言模型" name="chat" lazy>
         <AiChatModels embedded />
       </el-tab-pane>
@@ -26,11 +29,14 @@ import { useRoute, useRouter } from 'vue-router'
 import AiChatModels from '@/views/AiChatModels.vue'
 import AiVectorModels from '@/views/AiVectorModels.vue'
 import AiRerankModels from '@/views/AiRerankModels.vue'
+import AiModelProviders from '@/views/AiModelProviders.vue'
 
 const route = useRoute()
 const router = useRouter()
 const activeTab = computed(() => {
-  if (route.query.tab === 'vector' || route.query.tab === 'rerank') return route.query.tab
+  if (route.query.tab === 'provider' || route.query.tab === 'vector' || route.query.tab === 'rerank') {
+    return route.query.tab
+  }
   return 'chat'
 })
 

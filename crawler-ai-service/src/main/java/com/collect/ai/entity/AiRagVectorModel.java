@@ -15,6 +15,7 @@ public class AiRagVectorModel {
     private Long id;
 
     private String name;
+    private Long providerId;
     private String embeddingProvider;
     private String embeddingBaseUrl;
     private String embeddingModel;

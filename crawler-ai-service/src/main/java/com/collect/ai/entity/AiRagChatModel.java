@@ -15,6 +15,7 @@ public class AiRagChatModel {
     private Long id;
 
     private String name;
+    private Long providerId;
     private String chatProvider;
     private String chatBaseUrl;
     private String chatModel;

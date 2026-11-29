@@ -32,10 +32,28 @@ export interface AiManagementPageParams {
   pageSize: number
   keyword?: string
   provider?: string
+  providerId?: string
+  providerType?: string
   apiKeyStatus?: string
   sourceType?: string
   enabled?: boolean
 }
+export interface ModelDiscoveryPayload {
+  modelId: string | null
+  providerId?: string
+  provider?: string
+  baseUrl?: string
+  apiKey?: string
+}
+export const getModelProviders = () => request.get('/ai/rag/model-providers')
+export const getModelProviderPage = (params: AiManagementPageParams) =>
+  request.get('/ai/rag/model-providers/page', { params })
+export const createModelProvider = (data: any) => request.post('/ai/rag/model-providers', data)
+export const updateModelProvider = (id: string, data: any) => request.put(`/ai/rag/model-providers/${id}`, data)
+export const deleteModelProvider = (id: string) => request.delete(`/ai/rag/model-providers/${id}`)
+export const getModelProviderApiKey = (id: string) => request.get(`/ai/rag/model-providers/${id}/api-key`)
+export const updateModelProviderApiKey = (id: string, apiKey: string) =>
+  request.put(`/ai/rag/model-providers/${id}/api-key`, { apiKey })
 export const getAssistants = () => request.get('/ai/rag/assistants')
 export const getAssistantPage = (params: AiManagementPageParams) =>
   request.get('/ai/rag/assistants/page', { params })
@@ -72,12 +90,8 @@ export const deleteKnowledgeBaseUploadedDocument = (id: string, documentId: stri
 export const getVectorModels = () => request.get('/ai/rag/vector-models')
 export const getVectorModelPage = (params: AiManagementPageParams) =>
   request.get('/ai/rag/vector-models/page', { params })
-export const discoverVectorModels = (data: {
-  modelId: string | null
-  provider: string
-  baseUrl: string
-  apiKey: string
-}) => request.post('/ai/rag/vector-models/discover', data)
+export const discoverVectorModels = (data: ModelDiscoveryPayload) =>
+  request.post('/ai/rag/vector-models/discover', data)
 export const createVectorModel = (data: any) => request.post('/ai/rag/vector-models', data)
 export const updateVectorModel = (id: string, data: any) => request.put(`/ai/rag/vector-models/${id}`, data)
 export const deleteVectorModel = (id: string) => request.delete(`/ai/rag/vector-models/${id}`)
@@ -93,12 +107,8 @@ export const deleteChunkStrategy = (id: string) =>
 export const getChatModels = () => request.get('/ai/rag/chat-models')
 export const getChatModelPage = (params: AiManagementPageParams) =>
   request.get('/ai/rag/chat-models/page', { params })
-export const discoverChatModels = (data: {
-  modelId: string | null
-  provider: string
-  baseUrl: string
-  apiKey: string
-}) => request.post('/ai/rag/chat-models/discover', data)
+export const discoverChatModels = (data: ModelDiscoveryPayload) =>
+  request.post('/ai/rag/chat-models/discover', data)
 export const getChatModelApiKey = (id: string) => request.get(`/ai/rag/chat-models/${id}/api-key`)
 export const updateChatModelApiKey = (id: string, apiKey: string) =>
   request.put(`/ai/rag/chat-models/${id}/api-key`, { apiKey })
@@ -108,12 +118,8 @@ export const deleteChatModel = (id: string) => request.delete(`/ai/rag/chat-mode
 export const getRerankModels = () => request.get('/ai/rag/rerank-models')
 export const getRerankModelPage = (params: AiManagementPageParams) =>
   request.get('/ai/rag/rerank-models/page', { params })
-export const discoverRerankModels = (data: {
-  modelId: string | null
-  provider: string
-  baseUrl: string
-  apiKey: string
-}) => request.post('/ai/rag/rerank-models/discover', data)
+export const discoverRerankModels = (data: ModelDiscoveryPayload) =>
+  request.post('/ai/rag/rerank-models/discover', data)
 export const getRerankModelApiKey = (id: string) => request.get(`/ai/rag/rerank-models/${id}/api-key`)
 export const updateRerankModelApiKey = (id: string, apiKey: string) =>
   request.put(`/ai/rag/rerank-models/${id}/api-key`, { apiKey })

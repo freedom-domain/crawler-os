@@ -180,6 +180,7 @@ INSERT IGNORE INTO ai_rag_chunk_strategy (
 CREATE TABLE IF NOT EXISTS ai_rag_vector_model (
     id BIGINT NOT NULL AUTO_INCREMENT,
     name VARCHAR(128) NOT NULL,
+    provider_id BIGINT NULL,
     embedding_provider VARCHAR(32) NOT NULL,
     embedding_base_url VARCHAR(512) NOT NULL,
     embedding_model VARCHAR(128) NOT NULL,
@@ -190,7 +191,8 @@ CREATE TABLE IF NOT EXISTS ai_rag_vector_model (
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uk_ai_rag_vector_model_name (name)
+    UNIQUE KEY uk_ai_rag_vector_model_name (name),
+    KEY idx_ai_rag_vector_model_provider (provider_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 INSERT IGNORE INTO ai_rag_vector_model (
@@ -209,6 +211,7 @@ SET config.vector_model_id = model.id;
 CREATE TABLE IF NOT EXISTS ai_rag_chat_model (
     id BIGINT NOT NULL AUTO_INCREMENT,
     name VARCHAR(128) NOT NULL,
+    provider_id BIGINT NULL,
     chat_provider VARCHAR(32) NOT NULL,
     chat_base_url VARCHAR(512) NOT NULL,
     chat_model VARCHAR(128) NOT NULL,
@@ -221,7 +224,8 @@ CREATE TABLE IF NOT EXISTS ai_rag_chat_model (
     update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uk_ai_rag_chat_model_name (name),
-    UNIQUE KEY uk_ai_rag_chat_model_default (default_model_guard)
+    UNIQUE KEY uk_ai_rag_chat_model_default (default_model_guard),
+    KEY idx_ai_rag_chat_model_provider (provider_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 INSERT IGNORE INTO ai_rag_chat_model (
@@ -246,6 +250,7 @@ SET config.chat_model_id = model.id;
 CREATE TABLE IF NOT EXISTS ai_rag_rerank_model (
     id BIGINT NOT NULL AUTO_INCREMENT,
     name VARCHAR(128) NOT NULL,
+    provider_id BIGINT NULL,
     rerank_provider VARCHAR(32) NOT NULL,
     rerank_base_url VARCHAR(512) NOT NULL,
     rerank_model VARCHAR(128) NOT NULL,
@@ -253,8 +258,67 @@ CREATE TABLE IF NOT EXISTS ai_rag_rerank_model (
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uk_ai_rag_rerank_model_name (name)
+    UNIQUE KEY uk_ai_rag_rerank_model_name (name),
+    KEY idx_ai_rag_rerank_model_provider (provider_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS ai_model_provider (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    name VARCHAR(128) NOT NULL,
+    provider_type VARCHAR(32) NOT NULL,
+    base_url VARCHAR(512) NOT NULL,
+    api_key VARCHAR(1024) NOT NULL DEFAULT '',
+    remark VARCHAR(512) NOT NULL DEFAULT '',
+    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ai_model_provider_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 由已生成的默认模型配置创建供应商，并把模型绑定到对应供应商。
+INSERT INTO ai_model_provider (name, provider_type, base_url, api_key, remark)
+SELECT CONCAT(models.provider_type, '-', LEFT(models.base_url, 100)),
+       models.provider_type,
+       models.base_url,
+       COALESCE(MIN(NULLIF(models.api_key, '')), ''),
+       '由历史模型配置自动生成'
+FROM (
+    SELECT CASE WHEN chat_provider IN ('openai', 'vllm', 'ollama') THEN chat_provider ELSE 'openai' END AS provider_type,
+           chat_base_url AS base_url, api_key
+    FROM ai_rag_chat_model
+    UNION ALL
+    SELECT CASE WHEN embedding_provider IN ('openai', 'ollama') THEN embedding_provider ELSE 'openai' END,
+           embedding_base_url, api_key
+    FROM ai_rag_vector_model
+    UNION ALL
+    SELECT CASE WHEN rerank_provider IN ('openai', 'dashscope', 'voyage', 'jina', 'cohere', 'siliconflow')
+                THEN rerank_provider ELSE 'openai' END,
+           rerank_base_url, api_key
+    FROM ai_rag_rerank_model
+) models
+GROUP BY models.provider_type, models.base_url;
+
+UPDATE ai_rag_chat_model model
+JOIN ai_model_provider provider
+    ON provider.provider_type =
+       CASE WHEN model.chat_provider IN ('openai', 'vllm', 'ollama') THEN model.chat_provider ELSE 'openai' END
+   AND provider.base_url = model.chat_base_url
+SET model.provider_id = provider.id;
+
+UPDATE ai_rag_vector_model model
+JOIN ai_model_provider provider
+    ON provider.provider_type =
+       CASE WHEN model.embedding_provider IN ('openai', 'ollama') THEN model.embedding_provider ELSE 'openai' END
+   AND provider.base_url = model.embedding_base_url
+SET model.provider_id = provider.id;
+
+UPDATE ai_rag_rerank_model model
+JOIN ai_model_provider provider
+    ON provider.provider_type =
+       CASE WHEN model.rerank_provider IN ('openai', 'dashscope', 'voyage', 'jina', 'cohere', 'siliconflow')
+            THEN model.rerank_provider ELSE 'openai' END
+   AND provider.base_url = model.rerank_base_url
+SET model.provider_id = provider.id;
 
 CREATE TABLE IF NOT EXISTS ai_knowledge_base (
    id BIGINT PRIMARY KEY AUTO_INCREMENT,

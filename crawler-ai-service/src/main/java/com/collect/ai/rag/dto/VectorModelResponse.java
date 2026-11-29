@@ -9,6 +9,9 @@ public class VectorModelResponse {
     @JsonSerialize(using = ToStringSerializer.class)
     private Long id;
     private String name;
+    @JsonSerialize(using = ToStringSerializer.class)
+    private Long providerId;
+    private String providerName;
     private String embeddingProvider;
     private String embeddingBaseUrl;
     private String embeddingModel;
