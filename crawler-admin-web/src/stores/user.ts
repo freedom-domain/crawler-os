@@ -56,6 +56,11 @@ export const useUserStore = defineStore('user', {
       this.permissions = data.permissions
       localStorage.setItem('token', data.token)
     },
+    /** 后端每次访问会重新签发 token（滑动过期），用响应头中的新 token 更新本地 */
+    updateToken(token: string) {
+      this.token = token
+      localStorage.setItem('token', token)
+    },
     logout() {
       this.token = ''
       this.userId = 0

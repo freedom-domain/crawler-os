@@ -40,6 +40,11 @@ request.interceptors.request.use((config) => {
 
 request.interceptors.response.use(
   (response) => {
+    // 后端每次访问重新签发 token（滑动过期），用响应头更新本地 token 刷新过期时间
+    const newToken = response.headers['new-access-token']
+    if (typeof newToken === 'string' && newToken) {
+      useUserStore().updateToken(newToken)
+    }
     if (response.config.responseType === 'blob') {
       return response.data
     }
