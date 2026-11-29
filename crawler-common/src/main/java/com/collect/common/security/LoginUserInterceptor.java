@@ -58,8 +58,11 @@ public class LoginUserInterceptor implements HandlerInterceptor {
                 if (claims != null && claims.getExpiration() != null
                         && remainingSeconds(claims) < reissueThresholdSeconds) {
                     String newToken = jwtUtils.generateToken(user);
-                    response.setHeader(NEW_TOKEN_HEADER, newToken);
-                    registerSessionToken(newToken);
+                    // 先写会话 key，写成功才下发响应头：写不进去（该服务未配 Redis 或连接失败）就不换发，
+                    // 否则前端换上网关侧查不到会话 key 的 token，下一个请求会被网关判为“Token 已过期”
+                    if (registerSessionToken(newToken)) {
+                        response.setHeader(NEW_TOKEN_HEADER, newToken);
+                    }
                 }
             } catch (Exception e) {
                 log.warn("解析登录用户失败: {}", e.getMessage());
@@ -81,16 +84,21 @@ public class LoginUserInterceptor implements HandlerInterceptor {
         }
     }
 
-    /** 为新换发的 token 写入会话 key（TTL = jwt.expire），与旧 key 并存，互不影响在途请求 */
-    private void registerSessionToken(String newToken) {
-        if (redisTemplate == null) return;
+    /**
+     * 为新换发的 token 写入会话 key（TTL = jwt.expire），与旧 key 并存，互不影响在途请求。
+     * @return 是否写入成功，失败时调用方不得下发新 token
+     */
+    private boolean registerSessionToken(String newToken) {
+        if (redisTemplate == null) return false;
         try {
             String jti = jwtUtils.getTokenId(newToken);
-            if (jti != null) {
-                redisTemplate.opsForValue().set("token:" + jti, "1", expireSeconds, TimeUnit.SECONDS);
-            }
+            if (jti == null) return false;
+            redisTemplate.opsForValue().set("token:" + jti, "1", expireSeconds, TimeUnit.SECONDS);
+            // set 返回 void，这里回读确认 key 确实落在网关读取的同一个 Redis，连不上或写错实例都算失败
+            return Boolean.TRUE.equals(redisTemplate.hasKey("token:" + jti));
         } catch (Exception e) {
             log.debug("写入新 token 会话失败: {}", e.getMessage());
+            return false;
         }
     }
 
