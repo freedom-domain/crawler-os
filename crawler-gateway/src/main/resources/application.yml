@@ -62,7 +62,7 @@ spring:
                 allowedOriginPatterns: "*"
                 allowedMethods: "*"
                 allowedHeaders: "*"
-                exposedHeaders: "Authorization,Content-Disposition"
+                exposedHeaders: "Authorization,Content-Disposition,New-Access-Token"
                 allowCredentials: true
                 maxAge: 3600
   data:

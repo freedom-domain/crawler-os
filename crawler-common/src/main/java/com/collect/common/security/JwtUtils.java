@@ -50,13 +50,18 @@ public class JwtUtils {
     }
 
     public String getTokenId(String token) {
+        Claims claims = parseClaims(token);
+        return claims == null ? null : claims.getId();
+    }
+
+    /** 验签并解析 token，失败返回 null（供拦截器等复用，避免同一 token 重复验签） */
+    public Claims parseClaims(String token) {
         try {
-            Claims claims = Jwts.parser()
+            return Jwts.parser()
                     .verifyWith(getKey())
                     .build()
                     .parseSignedClaims(token)
                     .getPayload();
-            return claims.getId();
         } catch (Exception e) {
             return null;
         }

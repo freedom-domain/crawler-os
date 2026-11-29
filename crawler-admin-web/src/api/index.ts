@@ -286,6 +286,13 @@ export const sendChatMessage = (id: number, data: {
   chatModelId?: string | number
 }) =>
   request.post(`/ai/chat/conversations/${id}/messages`, data, chatRequestConfig)
+/** SSE 使用原生 fetch，不经过 axios 拦截器，需自行读取响应头中的新 token（后端滑动过期换发） */
+const syncStreamToken = (response: Response) => {
+  const newToken = response.headers.get('new-access-token')
+  if (newToken) useUserStore().updateToken(newToken)
+  return response
+}
+
 export const streamChatMessage = (id: number, data: {
   question: string
   topK: number
@@ -300,7 +307,7 @@ export const streamChatMessage = (id: number, data: {
     method: 'POST',
     headers,
     body: JSON.stringify(data)
-  })
+  }).then(syncStreamToken)
 }
 export const cancelChatMessage = (conversationId: number, messageId: number) =>
   request.post(`/ai/chat/conversations/${conversationId}/messages/${messageId}/cancel`, undefined, chatRequestConfig)
@@ -320,7 +327,7 @@ export const resumeChatMessageStream = (
   return fetch(
     `/api/ai/chat/conversations/${conversationId}/messages/${messageId}/stream?${params}`,
     { headers }
-  )
+  ).then(syncStreamToken)
 }
 export const roles = () => request.get('/user/roles')
 export const assignRole = (data: any) => request.put('/user/assign-role', data)
