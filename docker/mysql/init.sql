@@ -437,6 +437,7 @@ CREATE TABLE IF NOT EXISTS ai_chat_message (
     generation_duration_ms BIGINT NULL,
     status VARCHAR(16) NOT NULL DEFAULT 'SUCCESS',
     sources_json LONGTEXT NOT NULL,
+    retrieval_json LONGTEXT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY idx_ai_chat_message_conversation (conversation_id, id),
     CONSTRAINT fk_ai_chat_message_conversation

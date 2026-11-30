@@ -24,5 +24,7 @@ public class AiChatMessage {
     private Long generationDurationMs;
     private String status;
     private String sourcesJson;
+    /** 本次问答的检索决策与融合轨迹 JSON（升级前的历史消息为 NULL） */
+    private String retrievalJson;
     private LocalDateTime createdAt;
 }

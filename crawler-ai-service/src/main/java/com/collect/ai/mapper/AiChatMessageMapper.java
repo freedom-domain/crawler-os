@@ -14,13 +14,15 @@ public interface AiChatMessageMapper extends BaseMapper<AiChatMessage> {
 
     @Select("""
             SELECT id, conversation_id, role, content, reasoning_content, duration_ms,
-                   thinking_duration_ms, generation_duration_ms, status, sources_json, created_at
+                   thinking_duration_ms, generation_duration_ms, status, sources_json,
+                   retrieval_json, created_at
             FROM ai_chat_message
             WHERE conversation_id = #{conversationId}
             ORDER BY id ASC
             """)
     List<AiChatMessage> selectByConversationId(@Param("conversationId") Long conversationId);
 
+    /** 模型上下文查询：有意不选取 retrieval_json，避免把召回诊断 JSON 载入提示词 */
     @Select("""
             SELECT id, conversation_id, role, content, reasoning_content, duration_ms,
                    thinking_duration_ms, generation_duration_ms, status, sources_json, created_at

@@ -289,6 +289,14 @@ export const sendChatMessage = (id: number, data: {
   topK: number
   recallTopK: number
   maxChunksPerDocument: number
+  /** 检索决策层：省略=跟随服务端；true=按问题意图选路与动态 TopK；false=固定混合召回 */
+  strategyAuto?: boolean
+  /** 召回意图覆盖：省略=自动识别；chitchat / exact_lookup / aggregate / concept / general */
+  retrievalIntent?: string
+  /** 召回通道覆盖：省略=由决策层选择；取值 vector / semantic / keyword / structured */
+  recallRoutes?: string[]
+  /** 相关性阈值：省略=跟随服务端；0=不过滤；0.05~0.30=按该阈值过滤低相关资料 */
+  relevanceThreshold?: number
   chatModelId?: string | number
 }) =>
   request.post(`/ai/chat/conversations/${id}/messages`, data, chatRequestConfig)
@@ -304,6 +312,10 @@ export const streamChatMessage = (id: number, data: {
   topK: number
   recallTopK: number
   maxChunksPerDocument: number
+  strategyAuto?: boolean
+  retrievalIntent?: string
+  recallRoutes?: string[]
+  relevanceThreshold?: number
   chatModelId?: string | number
 }) => {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/event-stream' }

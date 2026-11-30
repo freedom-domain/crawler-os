@@ -59,6 +59,28 @@ app:
       incremental-sync:
         enabled: ${RAG_INCREMENTAL_SYNC_ENABLED:true}
         interval-ms: ${RAG_INCREMENTAL_SYNC_INTERVAL_MS:300000}
+    # 检索决策层：Query 意图识别 → 召回策略选择（混合检索/语义改写/精确召回）→ 动态 TopK → 相关性门控
+    retrieval:
+      # enabled=false 时退回固定混合召回（向量 + 关键词 + 语义改写，召回池不随意图放大）
+      enabled: true
+      keyword-recall: true
+      semantic-rewrite: true
+      # 引号短语、编号、版本号、URL、文件名走短语级精确召回（SQL/Filter 分支）
+      structured-recall: true
+      # 寒暄与能力询问类短问题跳过检索，直接结合对话历史作答
+      chitchat-skip-retrieval: true
+      # 相关性门控：重排分（cross-encoder 0~1）或向量 cosine 低于阈值的结果不进入上下文
+      relevance-gate: true
+      rerank-min-score: 0.15
+      dense-min-score: 0.20
+      # 动态 TopK 的召回池区间（不超过接口层 recallTopK 上限 20）
+      recall-pool-min: 8
+      recall-pool-max: 20
+      # 列举/汇总类问题的单文档 chunk 下限（抬升配置值，0=不干预）
+      aggregate-chunks-per-document: 2
+      # 上下文字符预算；0=按聊天模型上下文窗口扣除对话历史后估算
+      max-context-chars: 0
+      min-context-chars: 2500
 
 logging:
   level:

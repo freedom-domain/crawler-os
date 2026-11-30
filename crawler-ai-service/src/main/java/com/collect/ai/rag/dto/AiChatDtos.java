@@ -27,6 +27,14 @@ public final class AiChatDtos {
         private Integer topK;
         private Integer recallTopK;
         private Integer maxChunksPerDocument;
+        /** 检索决策层开关覆盖：null=跟随服务端配置 */
+        private Boolean strategyAuto;
+        /** 召回意图覆盖：null=按问题自动识别；chitchat/exact_lookup/aggregate/concept/general */
+        private String retrievalIntent;
+        /** 召回通道覆盖：null=由决策层按意图选择 */
+        private List<String> recallRoutes;
+        /** 相关性阈值覆盖：null=跟随服务端配置，0=不过滤 */
+        private Double relevanceThreshold;
         private Long chatModelId;
     }
 
@@ -58,6 +66,8 @@ public final class AiChatDtos {
         private Long generationDurationMs;
         private String status;
         private List<RagDtos.SourceReference> sources;
+        /** 本次回答的检索决策与融合轨迹（历史消息可为 null，表示升级前的记录） */
+        private RagDtos.RetrievalTrace retrieval;
         private LocalDateTime createdAt;
     }
 }

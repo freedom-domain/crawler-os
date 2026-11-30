@@ -236,6 +236,10 @@ public class AiChatHistoryController {
         query.setTopK(request.getTopK());
         query.setRecallTopK(request.getRecallTopK());
         query.setMaxChunksPerDocument(request.getMaxChunksPerDocument());
+        query.setStrategyAuto(request.getStrategyAuto());
+        query.setRetrievalIntent(request.getRetrievalIntent());
+        query.setRecallRoutes(request.getRecallRoutes());
+        query.setRelevanceThreshold(request.getRelevanceThreshold());
         query.setChatModelId(request.getChatModelId());
         Long assistantId = historyService.getAssistantId(userId, conversationId);
         if (assistantId != null) {
@@ -275,6 +279,10 @@ public class AiChatHistoryController {
         query.setTopK(request.getTopK());
         query.setRecallTopK(request.getRecallTopK());
         query.setMaxChunksPerDocument(request.getMaxChunksPerDocument());
+        query.setStrategyAuto(request.getStrategyAuto());
+        query.setRetrievalIntent(request.getRetrievalIntent());
+        query.setRecallRoutes(request.getRecallRoutes());
+        query.setRelevanceThreshold(request.getRelevanceThreshold());
         query.setChatModelId(request.getChatModelId());
         Long streamingAssistantId = historyService.getAssistantId(userId, conversationId);
         if (streamingAssistantId != null) {

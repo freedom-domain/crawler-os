@@ -366,6 +366,19 @@
               >
                 <span>{{ formatDateTime(message.completedAt) }}</span>
               </div>
+              <div
+                v-if="message.role === 'assistant' && message.status === 'SUCCESS' && message.retrieval"
+                class="message-stats retrieval-stats"
+                :title="retrievalTraceDetail(message.retrieval)"
+              >
+                <span>召回意图：{{ message.retrieval.intentLabel || message.retrieval.intent }}</span>
+                <span>通道：{{ formatRetrievalRoutes(message.retrieval.routes) }}</span>
+                <span v-if="message.retrieval.recallPoolSize">召回池 {{ message.retrieval.recallPoolSize }}</span>
+                <span v-if="(message.retrieval.droppedByThreshold ?? 0) > 0">
+                  相关性过滤 {{ message.retrieval.droppedByThreshold }} 条
+                </span>
+                <span v-if="message.retrieval.contextChunks">上下文 {{ message.retrieval.contextChunks }} 块</span>
+              </div>
               <div v-if="message.status === 'FAILED'" class="failed-message-actions">
                 <span class="message-status-failed">回答失败</span>
                 <el-button
@@ -451,30 +464,70 @@
           />
           <div class="composer-toolbar">
             <div class="composer-options">
-              <el-popover trigger="click" placement="top-start" :width="240" popper-class="retrieval-settings-popover">
+              <el-popover trigger="click" placement="top-start" :width="288" popper-class="retrieval-settings-popover">
                 <template #reference>
                   <el-button
                     class="retrieval-settings-trigger"
                     text
                     circle
-                    aria-label="编辑召回、返回和单文档上限"
-                    :title="`召回 TOP K：${recallTopK} 条；返回数量：${topK} 条；单文档上限：${maxChunksPerDocument} 条`"
+                    aria-label="编辑检索决策、召回意图、召回通道、召回池、融合过滤与返回数量"
+                    :title="retrievalSettingsSummary"
                   >
                     <el-icon><Setting /></el-icon>
                   </el-button>
                 </template>
                 <div class="retrieval-settings">
+                  <div class="retrieval-settings-group">决策</div>
+                  <span title="按问题意图选择召回通道、动态放大召回池并跳过寒暄检索；固定混合=不做意图判定，固定走向量+关键词（+改写/精确）">检索决策</span>
+                  <el-select v-model="retrievalStrategyMode" size="small" aria-label="检索决策">
+                    <el-option
+                      v-for="option in retrievalStrategyOptions"
+                      :key="option"
+                      :label="retrievalStrategyLabel(option)"
+                      :value="option"
+                    />
+                  </el-select>
+                  <span title="自动=按问题词面信号识别意图；手动指定后本次直接按该意图选通道、权重与召回池，指定「寒暄/元问题」会跳过检索">召回意图</span>
+                  <el-select v-model="retrievalIntent" size="small" aria-label="召回意图">
+                    <el-option
+                      v-for="option in retrievalIntentOptions"
+                      :key="option"
+                      :label="retrievalIntentLabel(option)"
+                      :value="option"
+                    />
+                  </el-select>
+                  <div class="retrieval-settings-group">召回</div>
+                  <span title="参与加权 RRF 融合的召回通道；按意图=由决策层按问题选择，向量路始终启用作为兜底">召回通道</span>
+                  <el-select v-model="recallRoutePreset" size="small" aria-label="召回通道">
+                    <el-option
+                      v-for="preset in recallRoutePresetKeys"
+                      :key="preset"
+                      :label="recallRoutePresetLabel(preset)"
+                      :value="preset"
+                    />
+                  </el-select>
                   <span>召回 TOP K</span>
                   <el-select v-model="recallTopK" size="small" aria-label="召回 TOP K">
                     <el-option v-for="count in recallOptions" :key="count" :label="`${count} 条`" :value="count" />
                   </el-select>
-                  <span>返回数量</span>
-                  <el-select v-model="topK" size="small" aria-label="返回数量">
-                    <el-option v-for="count in returnOptions" :key="count" :label="`${count} 条`" :value="count" />
-                  </el-select>
+                  <div class="retrieval-settings-group">融合与过滤</div>
                   <span title="同一来源文档最多保留的 chunk 数，避免单篇长文档挤占返回名额">单文档上限</span>
                   <el-select v-model="maxChunksPerDocument" size="small" aria-label="单文档上限">
                     <el-option v-for="count in maxChunksOptions" :key="count" :label="`${count} 条`" :value="count" />
+                  </el-select>
+                  <span title="低于该相关性评分的资料不会进入回答上下文；自动=使用服务端 app.ai.retrieval 配置的阈值，不过滤=关闭该门控">相关性阈值</span>
+                  <el-select v-model="relevanceThreshold" size="small" aria-label="相关性阈值">
+                    <el-option
+                      v-for="option in relevanceThresholdOptions"
+                      :key="String(option)"
+                      :label="relevanceThresholdLabel(option)"
+                      :value="option"
+                    />
+                  </el-select>
+                  <div class="retrieval-settings-group">输出</div>
+                  <span title="最终交给大模型的来源条数；召回 TOP K 是候选池大小，这里决定取前几条">返回数量</span>
+                  <el-select v-model="topK" size="small" aria-label="返回数量">
+                    <el-option v-for="count in returnOptions" :key="count" :label="`${count} 条`" :value="count" />
                   </el-select>
                 </div>
               </el-popover>
@@ -786,7 +839,28 @@ interface SourceReference {
   spiderName: string
   sourceType: string
   score: number
+  denseScore?: number
+  rerankScore?: number
+  recallRoutes?: string[]
   snippet: string
+}
+
+interface RetrievalTrace {
+  intent?: string
+  intentLabel?: string
+  reason?: string
+  routes?: string[]
+  weights?: Record<string, number>
+  semanticQueries?: string[]
+  recallPoolSize?: number
+  maxChunksPerDocument?: number
+  candidateCount?: number
+  droppedByThreshold?: number
+  relevanceThreshold?: number | null
+  reranked?: boolean
+  contextChunks?: number
+  contextChars?: number
+  contextCharBudget?: number
 }
 
 interface SourceChunk {
@@ -805,6 +879,7 @@ interface ChatMessage {
   error?: boolean
   reasoningText?: string
   sources?: SourceReference[]
+  retrieval?: RetrievalTrace
   generationStartedAt?: number
   completedAt?: number
   durationMs?: number
@@ -908,6 +983,7 @@ const savedChatSelection = readChatSelection()
 const savedTopK = Number(savedChatSelection.topK)
 const savedRecallTopK = Number(savedChatSelection.recallTopK)
 const savedMaxChunksPerDocument = Number(savedChatSelection.maxChunksPerDocument)
+const savedRelevanceThreshold = savedChatSelection.relevanceThreshold
 const sidebarCollapsed = ref(savedChatSelection.sidebarCollapsed === true)
 const assistants = ref<any[]>([])
 const chatModels = ref<any[]>([])
@@ -1244,6 +1320,37 @@ const elapsedClock = ref(performance.now())
 let elapsedClockTimer: number | undefined
 const formatTokenRate = (content: string, durationMs: number) =>
   `约 ${(estimateTokens(content) * 1000 / durationMs).toFixed(1)} Token/秒`
+// 检索轨迹回显：短标签用于统计行，完整决策依据（含 RRF 权重、语义改写变体、预算）放悬停提示
+const RETRIEVAL_ROUTE_LABELS: Record<string, string> = {
+  vector: '向量',
+  semantic: '改写',
+  keyword: '关键词',
+  structured: '精确'
+}
+const formatRetrievalRoutes = (routes?: string[]) =>
+  !routes || routes.length === 0
+    ? '未检索'
+    : routes.map(route => RETRIEVAL_ROUTE_LABELS[route] || route).join('+')
+const retrievalTraceDetail = (trace: RetrievalTrace) => {
+  const lines = [trace.reason || '检索决策']
+  if (trace.weights && Object.keys(trace.weights).length > 0) {
+    lines.push(`RRF 权重：${Object.entries(trace.weights)
+      .map(([route, weight]) => `${RETRIEVAL_ROUTE_LABELS[route] || route} ${weight}`)
+      .join('，')}`)
+  }
+  if (trace.candidateCount !== undefined) {
+    lines.push(`候选 ${trace.candidateCount} 条 → 上下文 ${trace.contextChunks ?? 0} 块 / `
+      + `${trace.contextChars ?? 0} 字（预算 ${trace.contextCharBudget ?? '不限'}）`)
+  }
+  if (trace.relevanceThreshold !== undefined && trace.relevanceThreshold !== null) {
+    lines.push(`相关性阈值 ${trace.relevanceThreshold}`
+      + `${trace.reranked ? '（重排分）' : '（向量相似度）'}，过滤 ${trace.droppedByThreshold ?? 0} 条`)
+  }
+  if (trace.semanticQueries && trace.semanticQueries.length > 0) {
+    lines.push(`语义改写：${trace.semanticQueries.join(' / ')}`)
+  }
+  return lines.join('\n')
+}
 const copyMessage = async (content: string, successMessage = '回答已复制') => {
   try {
     await navigator.clipboard.writeText(content)
@@ -1264,6 +1371,91 @@ const maxChunksPerDocument = ref(
     ? savedMaxChunksPerDocument
     : 1
 )
+// 检索决策与召回通道：'auto' 跟随服务端 / 由决策层按意图选择，其余为按会话覆盖
+type RetrievalStrategyMode = 'auto' | 'on' | 'off'
+const RETRIEVAL_STRATEGY_LABELS: Record<RetrievalStrategyMode, string> = {
+  auto: '跟随服务端',
+  on: '按意图决策',
+  off: '固定混合'
+}
+const normalizeRetrievalStrategyMode = (value: unknown): RetrievalStrategyMode =>
+  value === 'on' || value === 'off' ? value : 'auto'
+type RecallRoutePreset = 'auto' | 'all' | 'vectorSemantic' | 'vectorKeyword' | 'vector'
+const RECALL_ROUTE_PRESET_LABELS: Record<RecallRoutePreset, string> = {
+  auto: '按意图',
+  all: '向量+改写+关键词+精确',
+  vectorSemantic: '向量+改写',
+  vectorKeyword: '向量+关键词',
+  vector: '仅向量'
+}
+const RECALL_ROUTE_PRESET_CHANNELS: Record<Exclude<RecallRoutePreset, 'auto'>, string[]> = {
+  all: ['vector', 'semantic', 'keyword', 'structured'],
+  vectorSemantic: ['vector', 'semantic'],
+  vectorKeyword: ['vector', 'keyword'],
+  vector: ['vector']
+}
+const normalizeRecallRoutePreset = (value: unknown): RecallRoutePreset =>
+  typeof value === 'string' && value in RECALL_ROUTE_PRESET_LABELS
+    ? value as RecallRoutePreset
+    : 'auto'
+const retrievalStrategyOptions: RetrievalStrategyMode[] = ['auto', 'on', 'off']
+const recallRoutePresetKeys: RecallRoutePreset[] =
+  ['auto', 'all', 'vectorSemantic', 'vectorKeyword', 'vector']
+const retrievalStrategyLabel = (value: RetrievalStrategyMode) => RETRIEVAL_STRATEGY_LABELS[value]
+const recallRoutePresetLabel = (value: RecallRoutePreset) => RECALL_ROUTE_PRESET_LABELS[value]
+const retrievalStrategyMode = ref<RetrievalStrategyMode>(
+  normalizeRetrievalStrategyMode(savedChatSelection.retrievalStrategyMode))
+const recallRoutePreset = ref<RecallRoutePreset>(
+  normalizeRecallRoutePreset(savedChatSelection.recallRoutePreset))
+// 召回意图：'auto' 由决策层按词面信号识别，其余为手动指定本次意图（指定后会启用决策层）
+type RetrievalIntentOption = 'auto' | 'chitchat' | 'exact_lookup' | 'aggregate' | 'concept' | 'general'
+const RETRIEVAL_INTENT_LABELS: Record<Exclude<RetrievalIntentOption, 'auto'>, string> = {
+  chitchat: '寒暄（跳过检索）',
+  exact_lookup: '精确编号查找',
+  aggregate: '列举/汇总',
+  concept: '释义/原理',
+  general: '通用问答'
+}
+// 选项顺序按“默认 → 检索强度递减”排列，寒暄（跳过检索）放最后，避免误选
+const retrievalIntentOptions: RetrievalIntentOption[] =
+  ['auto', 'general', 'concept', 'aggregate', 'exact_lookup', 'chitchat']
+const normalizeRetrievalIntent = (value: unknown): RetrievalIntentOption =>
+  typeof value === 'string' && value in RETRIEVAL_INTENT_LABELS
+    ? value as RetrievalIntentOption
+    : 'auto'
+const retrievalIntent = ref<RetrievalIntentOption>(
+  normalizeRetrievalIntent(savedChatSelection.retrievalIntent))
+// 上一次回答实际识别到的意图，用于在“自动”选项上给出提示
+const lastRetrievalIntentLabel = ref('')
+const retrievalIntentLabel = (value: RetrievalIntentOption) =>
+  value === 'auto'
+    ? (lastRetrievalIntentLabel.value ? `自动（上次：${lastRetrievalIntentLabel.value}）` : '自动识别')
+    : RETRIEVAL_INTENT_LABELS[value]
+// 相关性阈值：'auto' 跟随服务端配置（已重排用重排分，否则用向量 cosine），0=不过滤（关闭相关性门控）
+type RelevanceThreshold = number | 'auto'
+const RELEVANCE_THRESHOLD_OPTIONS: RelevanceThreshold[] = ['auto', 0, 0.05, 0.1, 0.15, 0.2, 0.3]
+const normalizeRelevanceThreshold = (value: unknown): RelevanceThreshold => {
+  if (value === undefined || value === null || value === 'auto') return 'auto'
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : 'auto'
+}
+const relevanceThreshold = ref<RelevanceThreshold>(normalizeRelevanceThreshold(savedRelevanceThreshold))
+const relevanceThresholdOptions = RELEVANCE_THRESHOLD_OPTIONS
+const relevanceThresholdLabel = (value: RelevanceThreshold) =>
+  value === 'auto' ? '自动' : value === 0 ? '不过滤' : value.toFixed(2)
+const relevanceThresholdSummary = computed(() =>
+  relevanceThreshold.value === 'auto'
+    ? '自动'
+    : relevanceThreshold.value === 0 ? '不过滤' : relevanceThreshold.value.toFixed(2))
+const retrievalSettingsSummary = computed(() => [
+  `检索决策：${retrievalStrategyLabel(retrievalStrategyMode.value)}`,
+  `召回意图：${retrievalIntent.value === 'auto' ? '自动' : RETRIEVAL_INTENT_LABELS[retrievalIntent.value]}`,
+  `召回通道：${recallRoutePresetLabel(recallRoutePreset.value)}`,
+  `召回 TOP K：${recallTopK.value} 条`,
+  `单文档上限：${maxChunksPerDocument.value} 条`,
+  `相关性阈值：${relevanceThresholdSummary.value}`,
+  `返回数量：${topK.value} 条`
+].join('；'))
 const returnOptions = computed(() => [...new Set([3, 5, 8, 10, topK.value])].sort((a, b) => a - b))
 const recallOptions = computed(() => [...new Set([3, 5, 8, 10, 20, recallTopK.value])].sort((a, b) => a - b))
 const maxChunksOptions = computed(() => [...new Set([1, 2, 3, 4, 5, maxChunksPerDocument.value])].sort((a, b) => a - b))
@@ -1276,11 +1468,19 @@ const saveChatSelection = () => {
     topK: topK.value,
     recallTopK: recallTopK.value,
     maxChunksPerDocument: maxChunksPerDocument.value,
+    retrievalStrategyMode: retrievalStrategyMode.value,
+    retrievalIntent: retrievalIntent.value,
+    recallRoutePreset: recallRoutePreset.value,
+    relevanceThreshold: relevanceThreshold.value,
     sidebarCollapsed: sidebarCollapsed.value
   }
   localStorage.setItem(CHAT_SELECTION_STORAGE_KEY, JSON.stringify(next))
 }
-watch([selectedAssistantId, selectedChatModelId, topK, recallTopK, maxChunksPerDocument, sidebarCollapsed], saveChatSelection)
+watch(
+  [selectedAssistantId, selectedChatModelId, topK, recallTopK, maxChunksPerDocument,
+    retrievalStrategyMode, retrievalIntent, recallRoutePreset, relevanceThreshold, sidebarCollapsed],
+  saveChatSelection
+)
 const sending = ref(false)
 const cancelingMessageIds = ref(new Set<number>())
 const streamConnections = new Map<number, Promise<void>>()
@@ -1405,6 +1605,7 @@ const loadMessages = async (conversation: Conversation) => {
       pending: item.status === 'STREAMING',
       error: item.status === 'FAILED',
       sources: item.sources || [],
+      retrieval: item.retrieval || undefined,
       durationMs: item.durationMs,
       waitDurationMs: item.waitDurationMs ?? undefined,
       thinkingDurationMs: item.thinkingDurationMs ?? undefined,
@@ -1798,6 +1999,8 @@ const consumeChatStream = async (response: Response, message: ChatMessage, conve
       message.pending = false
       message.error = payload.status === 'FAILED'
       message.sources = payload.sources || []
+      message.retrieval = payload.retrieval || undefined
+      if (message.retrieval?.intentLabel) lastRetrievalIntentLabel.value = message.retrieval.intentLabel
       message.waitDurationMs = payload.waitDurationMs ?? undefined
       if (payload.status === 'SUCCESS') {
         message.thinkingDurationMs = payload.thinkingDurationMs ?? undefined
@@ -1997,6 +2200,18 @@ const sendMessage = async (questionOverride?: string) => {
       topK: topK.value,
       recallTopK: recallTopK.value,
       maxChunksPerDocument: maxChunksPerDocument.value,
+      // 'auto' 时不发送该字段：决策层开关跟随 app.ai.retrieval.enabled，通道由决策层按意图选择
+      ...(retrievalStrategyMode.value === 'auto'
+        ? {}
+        : { strategyAuto: retrievalStrategyMode.value === 'on' }),
+      ...(retrievalIntent.value === 'auto' ? {} : { retrievalIntent: retrievalIntent.value }),
+      ...(recallRoutePreset.value === 'auto'
+        ? {}
+        : { recallRoutes: RECALL_ROUTE_PRESET_CHANNELS[recallRoutePreset.value as Exclude<RecallRoutePreset, 'auto'>] }),
+      // 'auto' 时不发送该字段，由服务端 app.ai.retrieval.* 决定阈值
+      ...(relevanceThreshold.value === 'auto'
+        ? {}
+        : { relevanceThreshold: Number(relevanceThreshold.value) }),
       chatModelId: selectedChatModelId.value
     })
     responseMessage.id = Number(response.headers.get('X-Chat-Message-Id')) || undefined
@@ -2474,6 +2689,7 @@ onActivated(() => {
 }
 .message-text.is-error { color: var(--action-danger-ink); }
 .message-stats { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 7px; color: var(--ink-500); font-size: 10px; }
+.retrieval-stats { gap: 5px 10px; }
 .copy-message-button { height: auto; margin: 0; color: var(--ink-500); font-size: 10px; }
 .copy-message-button:hover { color: var(--teal-ink); }
 .failed-message-actions { display: flex; align-items: center; gap: 8px; }
@@ -2659,6 +2875,16 @@ onActivated(() => {
 .retrieval-settings { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; color: var(--ink-700); font-size: 12px; }
 .retrieval-settings :deep(.el-select) { width: 100%; }
 .retrieval-settings :deep(.el-select__wrapper) { min-height: 32px; border-radius: 8px; }
+.retrieval-settings-group {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--chrome-line);
+  color: var(--ink-500);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+.retrieval-settings-group:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .send-tools { display: flex; align-items: center; gap: 12px; }
 .send-tools :deep(.chat-model-selector) { width: 180px; flex: 0 1 180px; }
 .send-tools :deep(.chat-model-selector .el-select__wrapper) {

@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
+@lombok.extern.slf4j.Slf4j
 @Service
 @RequiredArgsConstructor
 public class AiChatHistoryService {
@@ -205,6 +206,7 @@ public class AiChatHistoryService {
                 + generationDurationMs);
         message.setStatus("SUCCESS");
         message.setSourcesJson(writeSources(answer.getSources()));
+        message.setRetrievalJson(writeRetrieval(answer.getRetrieval()));
         messageMapper.updateById(message);
         AiChatDtos.MessageResponse response = toMessageResponse(message);
         response.setWaitDurationMs(waitDurationMs);
@@ -252,6 +254,7 @@ public class AiChatHistoryService {
         assistantMessage.setGenerationDurationMs(durationMs);
         assistantMessage.setStatus("SUCCESS");
         assistantMessage.setSourcesJson(writeSources(answer.getSources()));
+        assistantMessage.setRetrievalJson(writeRetrieval(answer.getRetrieval()));
         assistantMessage.setCreatedAt(now);
         messageMapper.insert(assistantMessage);
 
@@ -331,6 +334,7 @@ public class AiChatHistoryService {
         response.setGenerationDurationMs(message.getGenerationDurationMs());
         response.setStatus(message.getStatus());
         response.setSources(readSources(message.getSourcesJson()));
+        response.setRetrieval(readRetrieval(message.getRetrievalJson()));
         response.setCreatedAt(message.getCreatedAt());
         return response;
     }
@@ -355,6 +359,27 @@ public class AiChatHistoryService {
             return sources;
         } catch (Exception e) {
             throw new IllegalStateException("读取聊天来源失败: " + e.getMessage(), e);
+        }
+    }
+
+    /** 检索轨迹按 JSON 存档，读取失败不影响回答展示（返回 null 即可） */
+    private String writeRetrieval(RagDtos.RetrievalTrace trace) {
+        if (trace == null) return null;
+        try {
+            return objectMapper.writeValueAsString(trace);
+        } catch (Exception e) {
+            log.warn("保存检索轨迹失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private RagDtos.RetrievalTrace readRetrieval(String retrievalJson) {
+        if (retrievalJson == null || retrievalJson.isBlank()) return null;
+        try {
+            return objectMapper.readValue(retrievalJson, RagDtos.RetrievalTrace.class);
+        } catch (Exception e) {
+            log.warn("读取检索轨迹失败: {}", e.getMessage());
+            return null;
         }
     }
 }
