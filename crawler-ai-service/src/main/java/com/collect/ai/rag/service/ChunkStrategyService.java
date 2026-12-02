@@ -27,9 +27,11 @@ public class ChunkStrategyService {
     public static final String RECURSIVE = "RECURSIVE";
     public static final String SEMANTIC = "SEMANTIC";
     public static final String AST = "AST";
+    /** LLM 智能分块：由聊天模型阅读编号段落决定分块边界，长度上限由代码兜底 */
+    public static final String INTELLIGENT = "INTELLIGENT";
 
     private static final Set<String> STRATEGY_TYPES =
-            Set.of(FIXED_CHARACTER, PARAGRAPH, RECURSIVE, SEMANTIC, AST);
+            Set.of(FIXED_CHARACTER, PARAGRAPH, RECURSIVE, SEMANTIC, AST, INTELLIGENT);
 
     private final AiRagChunkStrategyMapper strategyMapper;
 
@@ -182,7 +184,8 @@ public class ChunkStrategyService {
                 || request.getChunkSize() < 200 || request.getChunkSize() > 20000) {
             throw new BizException("最大分块长度范围为 200–20000");
         }
-        if (!SEMANTIC.equals(type) && (request.getChunkOverlap() == null
+        // SEMANTIC 与 INTELLIGENT 不使用重叠（重叠语义依赖各自的边界算法，配置无效）
+        if (!SEMANTIC.equals(type) && !INTELLIGENT.equals(type) && (request.getChunkOverlap() == null
                 || request.getChunkOverlap() < 0
                 || request.getChunkOverlap() >= request.getChunkSize())) {
             throw new BizException("分块重叠必须大于等于 0 且小于最大分块长度");

@@ -18,6 +18,7 @@ import com.collect.ai.entity.AiKnowledgeDocument;
 import com.collect.ai.mapper.AiKnowledgeDocumentMapper;
 import com.collect.ai.mapper.SpiderMapper;
 import com.collect.ai.rag.chunk.AstChunker;
+import com.collect.ai.rag.chunk.IntelligentChunker;
 import com.collect.ai.rag.chunk.SemanticChunker;
 import com.collect.ai.rag.config.RagProperties;
 import com.collect.ai.rag.config.RetrievalStrategyProperties;
@@ -122,6 +123,15 @@ public class RagService {
 
     /** 父块（small-to-big）最大长度：检索命中子块后，用父块给 LLM 提供更完整上下文 */
     private static final int PARENT_CHUNK_MAX_LENGTH = 4000;
+
+    /** INTELLIGENT 策略：每批送模型的段落正文最大字符数（不含编号标记与提示词） */
+    private static final int LLM_CHUNK_BATCH_MAX_CHARS = 6000;
+    /** INTELLIGENT 策略：带入下一批作为“上文回顾”的上一批末尾段数，保持跨批主题连续 */
+    private static final int LLM_CHUNK_CONTEXT_SEGMENTS = 2;
+    /** INTELLIGENT 策略：上文回顾的单段最大字符数 */
+    private static final int LLM_CHUNK_CONTEXT_PREVIEW_CHARS = 200;
+    /** INTELLIGENT 策略：单次边界判定超时，失败退化不阻断向量化任务 */
+    private static final Duration LLM_CHUNK_TIMEOUT = Duration.ofSeconds(60);
 
     private record ChunkingResult(List<String> chunks, AiRagChunkStrategy strategy,
                                   List<String> headings, List<String> parentTexts) {
@@ -3616,6 +3626,7 @@ public class RagService {
                 case ChunkStrategyService.PARAGRAPH -> splitParagraphs(section.text(), chunkSize, overlap);
                 case ChunkStrategyService.RECURSIVE -> splitRecursively(section.text(), chunkSize, overlap);
                 case ChunkStrategyService.SEMANTIC -> splitSemantically(section.text(), strategy, model);
+                case ChunkStrategyService.INTELLIGENT -> splitIntelligently(section.text(), strategy);
                 default -> throw new BizException("不支持的分块策略类型: " + strategy.getStrategyType());
             };
             // 父块 = 所属章节全文（超长时截断），检索命中子块后用它补充上下文
@@ -3928,6 +3939,103 @@ public class RagService {
         }
         chunks.addAll(SemanticChunker.finish(state));
         return chunks;
+    }
+
+    /**
+     * INTELLIGENT（LLM 智能分块）：把文本切成编号段落送聊天模型通读，由模型理解
+     * 内容结构与上下文后返回“应开始新分块”的段落编号，代码按这些边界组装分块；
+     * 相邻边界之间总字数超过 chunkSize 时按段落贪心拆分兜底，过小的组并入相邻组。
+     * 段落按字符窗口分批送模型，上一批末尾段落作为“上文回顾”带入下一批以保持
+     * 跨批主题连续；未配置聊天模型或调用失败时整篇退化为递归分隔符分块，
+     * 不中断向量化任务。
+     */
+    private List<String> splitIntelligently(String text, AiRagChunkStrategy strategy) {
+        int chunkSize = strategy.getChunkSize();
+        if (text.length() <= chunkSize) return List.of(text.trim());
+        List<String> segments = IntelligentChunker.toSegments(text, chunkSize);
+        if (segments.isEmpty()) return List.of();
+        RagProperties.Rag rag = properties.getRag();
+        if (!StringUtils.hasText(rag.getChatModel())) {
+            log.warn("智能分块：未配置聊天模型，本篇退化为递归分隔符分块: length={}", text.length());
+            return splitRecursively(text, chunkSize, 0);
+        }
+        int minChunkSize = Math.max(100, chunkSize / 4);
+        List<Integer> batchStarts = IntelligentChunker.planBatches(segments, LLM_CHUNK_BATCH_MAX_CHARS);
+        Set<Integer> boundaries = new java.util.TreeSet<>();
+        try {
+            for (int b = 0; b < batchStarts.size(); b++) {
+                int start = batchStarts.get(b);
+                int end = b + 1 < batchStarts.size() ? batchStarts.get(b + 1) : segments.size();
+                List<String> batch = segments.subList(start, end);
+                List<String> previousContext = new ArrayList<>();
+                for (int c = Math.max(0, start - LLM_CHUNK_CONTEXT_SEGMENTS); c < start; c++) {
+                    String preview = segments.get(c);
+                    previousContext.add(preview.length() > LLM_CHUNK_CONTEXT_PREVIEW_CHARS
+                            ? preview.substring(0, LLM_CHUNK_CONTEXT_PREVIEW_CHARS) + "…"
+                            : preview);
+                }
+                for (int relative : askChunkBoundaries(batch, previousContext, chunkSize, rag)) {
+                    boundaries.add(start + relative - 1);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("智能分块：LLM 边界判定失败，本篇退化为递归分隔符分块: length={}, error={}",
+                    text.length(), e.getMessage());
+            return splitRecursively(text, chunkSize, 0);
+        }
+        List<String> chunks = IntelligentChunker.assemble(segments, boundaries, chunkSize, minChunkSize);
+        log.info("智能分块：长度 {} 字符、{} 段、模型判定 {} 个边界、产出 {} 块",
+                text.length(), segments.size(), boundaries.size(), chunks.size());
+        return chunks;
+    }
+
+    /** 调用聊天模型判定批内边界：返回应开始新分块的段落编号（1 基，≥2）。 */
+    private Set<Integer> askChunkBoundaries(
+            List<String> batch, List<String> previousContext, int chunkSize, RagProperties.Rag rag)
+            throws Exception {
+        StringBuilder prompt = new StringBuilder();
+        if (!previousContext.isEmpty()) {
+            prompt.append("上文回顾（不参与编号，仅帮助理解上下文）：\n");
+            for (String preview : previousContext) {
+                prompt.append("· ").append(preview).append('\n');
+            }
+            prompt.append('\n');
+        }
+        for (int i = 0; i < batch.size(); i++) {
+            prompt.append('【').append(i + 1).append('】').append(batch.get(i)).append("\n\n");
+        }
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("model", rag.getChatModel());
+        ArrayNode messages = body.putArray("messages");
+        messages.addObject().put("role", "system").put("content",
+                "你是文档分块助手。用户给出同一文档中连续编号（【1】~【N】）的段落，"
+                        + "请通读全部段落，理解内容结构与上下文，决定哪些段落应当开始一个新的分块。规则："
+                        + "1) 主题或小节发生切换时，在该段落开始新分块；同一主题连续展开的段落保持在一起，不要为凑长度而拆散；"
+                        + "2) 每个分块的段落总字数不超过 " + chunkSize + "，边界要为此提前留出空间；"
+                        + "3) 【1】不能作为边界（本批开头由上一批决定）；"
+                        + "4) 只输出一个 JSON 对象 {\"boundaries\": [编号, ...]}，没有边界时输出 {\"boundaries\": []}，不要输出其它文字。");
+        messages.addObject().put("role", "user").put("content", prompt.toString());
+        boolean ollama = "ollama".equalsIgnoreCase(rag.getChatProvider());
+        if (ollama) {
+            body.put("stream", false);
+            body.putObject("options").put("num_ctx", rag.getContextLength()).put("num_predict", 160);
+        } else {
+            body.put("temperature", 0);
+            body.put("max_tokens", 160);
+        }
+        HttpResponse<String> response = openAiRequest(
+                ollama ? "/api/chat" : "/chat/completions", body, rag, LLM_CHUNK_TIMEOUT);
+        if (response.statusCode() >= 300) {
+            throw new IllegalStateException("边界判定调用失败: " + response.statusCode() + " " + response.body());
+        }
+        JsonNode root = objectMapper.readTree(response.body());
+        JsonNode choices = root.path("choices");
+        String content = ollama
+                ? root.path("message").path("content").asText("")
+                : choices.isArray() && !choices.isEmpty()
+                    ? choices.get(0).path("message").path("content").asText("")
+                    : "";
+        return IntelligentChunker.parseBoundaries(content, batch.size());
     }
 
     /**

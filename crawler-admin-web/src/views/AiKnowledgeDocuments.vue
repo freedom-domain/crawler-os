@@ -335,12 +335,16 @@ const STRATEGY_TYPE_LABELS: Record<string, string> = {
   FIXED_CHARACTER: '固定字符',
   PARAGRAPH: '段落',
   RECURSIVE: '递归',
-  SEMANTIC: '语义'
+  SEMANTIC: '语义',
+  AST: '代码结构',
+  INTELLIGENT: '智能分块'
 }
 
 function strategyLabel(strategy: any) {
   const type = STRATEGY_TYPE_LABELS[strategy.strategyType] || strategy.strategyType
-  const overlap = strategy.strategyType === 'SEMANTIC' ? '' : ` / 重叠 ${strategy.chunkOverlap}`
+  const overlap = strategy.strategyType === 'SEMANTIC' || strategy.strategyType === 'INTELLIGENT'
+    ? ''
+    : ` / 重叠 ${strategy.chunkOverlap}`
   const suffix = strategy.defaultStrategy ? '（默认）' : ''
   return `${strategy.name} · ${type} · ${strategy.chunkSize}${overlap}${suffix}`
 }

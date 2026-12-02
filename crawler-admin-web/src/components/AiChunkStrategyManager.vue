@@ -15,7 +15,7 @@
           </el-table-column>
           <el-table-column label="最大长度 / 重叠" min-width="150" resizable>
             <template #default="{ row }">
-              {{ row.chunkSize }} / {{ row.strategyType === 'SEMANTIC' ? '-' : row.chunkOverlap }}
+              {{ row.chunkSize }} / {{ row.strategyType === 'SEMANTIC' || row.strategyType === 'INTELLIGENT' ? '-' : row.chunkOverlap }}
             </template>
           </el-table-column>
           <el-table-column label="语义阈值" min-width="100" resizable>
@@ -66,12 +66,21 @@
             <el-option label="递归分隔符" value="RECURSIVE" />
             <el-option label="语义分块" value="SEMANTIC" />
             <el-option label="代码结构" value="AST" />
+            <el-option label="智能分块（LLM）" value="INTELLIGENT" />
           </el-select>
+          <small v-if="strategyForm.strategyType === 'INTELLIGENT'" class="field-hint">
+            由 RAG 设置中的聊天模型通读编号段落、理解结构与上下文后决定分块边界，最大分块长度由代码硬性兜底；
+            聊天模型未配置或调用失败时自动退化为递归分隔符分块。每次分块都会调用模型，时延与成本高于其他策略。
+          </small>
         </el-form-item>
         <el-form-item label="最大分块长度（字符）" prop="chunkSize">
           <el-input-number v-model="strategyForm.chunkSize" :min="200" :max="20000" :step="100" />
         </el-form-item>
-        <el-form-item v-if="strategyForm.strategyType !== 'SEMANTIC'" label="分块重叠（字符）" prop="chunkOverlap">
+        <el-form-item
+          v-if="strategyForm.strategyType !== 'SEMANTIC' && strategyForm.strategyType !== 'INTELLIGENT'"
+          label="分块重叠（字符）"
+          prop="chunkOverlap"
+        >
           <el-input-number v-model="strategyForm.chunkOverlap" :min="0" :max="19999" :step="50" />
         </el-form-item>
         <el-form-item v-if="strategyForm.strategyType === 'SEMANTIC'" label="相似度阈值" prop="similarityThreshold">
@@ -245,7 +254,8 @@ const strategyRules: FormRules = {
     required: true,
     type: 'number',
     validator: (_rule, value, callback) => {
-      if (strategyForm.strategyType === 'SEMANTIC' || (value >= 0 && value < strategyForm.chunkSize)) callback()
+      if (strategyForm.strategyType === 'SEMANTIC' || strategyForm.strategyType === 'INTELLIGENT'
+          || (value >= 0 && value < strategyForm.chunkSize)) callback()
       else callback(new Error('重叠长度必须小于最大分块长度'))
     },
     trigger: 'change'
@@ -267,7 +277,8 @@ const strategyLabel = (type: string) => ({
   PARAGRAPH: '按段落',
   RECURSIVE: '递归分隔符',
   SEMANTIC: '语义分块',
-  AST: '代码结构'
+  AST: '代码结构',
+  INTELLIGENT: '智能分块'
 }[type] || type)
 
 const loadStrategies = async () => {
@@ -332,7 +343,9 @@ const saveStrategy = async () => {
   try {
     const data = {
       ...strategyForm,
-      chunkOverlap: strategyForm.strategyType === 'SEMANTIC' ? 0 : strategyForm.chunkOverlap
+      chunkOverlap: strategyForm.strategyType === 'SEMANTIC' || strategyForm.strategyType === 'INTELLIGENT'
+        ? 0
+        : strategyForm.chunkOverlap
     }
     if (editingStrategyId.value === null) {
       await createChunkStrategy(data)
