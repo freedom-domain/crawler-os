@@ -42,7 +42,12 @@ public class OffExchangeFundBacktestService {
         String normalizedCode = normalizeCode(code);
         String normalizedSource = source == null ? "" : source.trim();
         if ("api".equalsIgnoreCase(normalizedSource)) {
-            return historyClient.getHistory(normalizedCode, range.startDate(), range.endDate());
+            OffExchangeFundHistoryResponse response
+                    = historyClient.getHistory(normalizedCode, range.startDate(), range.endDate());
+            if (response.getPoints().isEmpty()) {
+                throw new BizException("该基金在所选时间段没有可用的历史净值");
+            }
+            return response;
         }
         if ("database".equalsIgnoreCase(normalizedSource)) {
             return historyCacheService.getOffExchange(normalizedCode, range.startDate(), range.endDate());
@@ -64,6 +69,9 @@ public class OffExchangeFundBacktestService {
         }
 
         OffExchangeFundHistoryResponse history = historyClient.getHistory(code, range.startDate(), range.endDate());
+        if (history.getPoints().isEmpty()) {
+            throw new BizException("该基金在所选时间段没有可用的历史净值");
+        }
         TreeMap<LocalDate, OffExchangeFundNavPoint> navs = new TreeMap<>();
         for (OffExchangeFundNavPoint point : history.getPoints()) {
             navs.put(LocalDate.parse(point.getDate()), point);

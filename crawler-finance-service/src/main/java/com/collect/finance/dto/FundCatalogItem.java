@@ -27,6 +27,7 @@ public class FundCatalogItem {
     private String fundFullName;
     private String issueDate;
     private String establishedDate;
+    private String listingDate;
     private String establishmentScale;
     private String netAssetScale;
     private String netAssetScaleAsOf;

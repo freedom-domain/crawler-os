@@ -55,16 +55,14 @@ public class TencentFundHistoryClient {
         };
         String marketCode = marketCode(code);
         String dataKey = marketCode + code;
-        int calendarDaysPerRequest = switch (frequency) {
-            case "day" -> 300;
-            case "week" -> 2100;
-            case "month" -> 3650;
-            default -> throw new BizException("行情周期仅支持日、周、月");
-        };
         TreeMap<LocalDate, FundHistoryPoint> pointMap = new TreeMap<>();
         String name = code;
+        // 全量历史按一年一次分段请求，避免单次请求超出接口返回上限
         for (LocalDate chunkStart = startDate; !chunkStart.isAfter(endDate); ) {
-            LocalDate chunkEnd = chunkStart.plusDays(calendarDaysPerRequest - 1L);
+            if (Thread.currentThread().isInterrupted()) {
+                throw new SyncTaskCancelledException("历史行情同步已取消");
+            }
+            LocalDate chunkEnd = chunkStart.plusYears(1).minusDays(1);
             if (chunkEnd.isAfter(endDate)) {
                 chunkEnd = endDate;
             }
@@ -81,22 +79,27 @@ public class TencentFundHistoryClient {
                 name = nameNode.get(1).asText();
             }
             JsonNode rows = data.path("qfq" + interval);
-            if (!rows.isArray()) {
-                throw new BizException("历史行情服务没有返回可用的价格序列");
-            }
-            for (JsonNode row : rows) {
-                FundHistoryPoint point = parsePoint(row, code);
-                if (point != null) {
-                    LocalDate date = LocalDate.parse(point.getDate());
-                    if (!date.isBefore(startDate) && !date.isAfter(endDate)) {
-                        pointMap.put(date, point);
+            if (rows.isArray()) {
+                for (JsonNode row : rows) {
+                    FundHistoryPoint point = parsePoint(row, code);
+                    if (point != null) {
+                        LocalDate date = LocalDate.parse(point.getDate());
+                        if (!date.isBefore(startDate) && !date.isAfter(endDate)) {
+                            pointMap.put(date, point);
+                        }
                     }
                 }
+            } else {
+                // 该年份没有行情数据（如基金尚未成立或尚未上市），继续下一年
+                log.debug("No {} history rows for {} in {}-{}", interval, code, chunkStart, chunkEnd);
             }
             chunkStart = chunkEnd.plusDays(1);
         }
 
         ArrayList<FundHistoryPoint> points = new ArrayList<>(pointMap.values());
+        if (points.isEmpty()) {
+            throw new BizException("历史行情服务在 " + startDate + " 至 " + endDate + " 没有返回可用的价格序列");
+        }
         BigDecimal previousClose = null;
         for (FundHistoryPoint point : points) {
             BigDecimal changePercent = previousClose == null || previousClose.signum() == 0
@@ -160,7 +163,7 @@ public class TencentFundHistoryClient {
             throw new BizException("历史行情服务连接失败，请稍后重试");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new BizException("历史行情查询被中断，请稍后重试");
+            throw new SyncTaskCancelledException("历史行情查询被中断，请稍后重试");
         } catch (IllegalArgumentException e) {
             throw new BizException("历史行情服务地址无效");
         } finally {

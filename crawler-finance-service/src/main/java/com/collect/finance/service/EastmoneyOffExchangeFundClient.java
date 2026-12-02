@@ -18,9 +18,13 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -31,8 +35,11 @@ public class EastmoneyOffExchangeFundClient {
 
     private static final Pattern FUND_CODE = Pattern.compile("\\d{6}");
     private static final Pattern FUND_NAME = Pattern.compile("fS_name\\s*=\\s*\"([^\"]+)\"");
+    private static final Pattern SETUP_TIME = Pattern.compile("Data_setupTime\\s*=\\s*(\\d+)");
     private static final int PAGE_SIZE = 100;
     private static final int MAX_PAGES = 150;
+    private static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final LocalDate EARLIEST_FUND_DATE = LocalDate.of(1990, 1, 1);
     private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
@@ -40,6 +47,7 @@ public class EastmoneyOffExchangeFundClient {
 
     private final FundHistoryCacheService historyCacheService;
     private final HistoryRequestLimiter requestLimiter;
+    private final Map<String, FundSetupInfo> setupInfoCache = new ConcurrentHashMap<>();
 
     @Value("${investment.eastmoney-nav-url:https://api.fund.eastmoney.com/f10/lsjz}")
     private String historyUrl;
@@ -59,6 +67,9 @@ public class EastmoneyOffExchangeFundClient {
         int totalCount = Integer.MAX_VALUE;
         int pageSize = PAGE_SIZE;
         for (int page = 1; page <= MAX_PAGES && (page - 1) * pageSize < totalCount; page++) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new SyncTaskCancelledException("历史净值同步已取消");
+            }
             JsonNode root = fetchHistoryPage(code, startDate, endDate, page);
             if (root.path("ErrCode").asInt(-1) != 0) {
                 throw new BizException("基金净值服务返回错误：" + root.path("ErrMsg").asText("未知错误"));
@@ -86,19 +97,57 @@ public class EastmoneyOffExchangeFundClient {
         if (pointMap.size() < totalCount) {
             throw new BizException("基金净值数据量超出单次查询上限，请缩短日期范围");
         }
-        if (pointMap.isEmpty()) {
-            throw new BizException("该基金在所选时间段没有可用的历史净值");
-        }
 
         OffExchangeFundHistoryResponse result = new OffExchangeFundHistoryResponse();
         result.setCode(code);
-        String name = fetchFundName(code);
+        String name = getSetupInfo(code).name();
         List<OffExchangeFundNavPoint> points = new ArrayList<>(pointMap.values());
         result.setName(name);
         result.setPoints(points);
         result.setAnalysis(FundHistoryAnalyzer.analyzeOffExchange(points));
         historyCacheService.saveOffExchange(code, name, points);
         return result;
+    }
+
+    /**
+     * 获取基金名称与成立（入场）时间。成立时间来自 pingzhongdata 的 Data_setupTime，
+     * 同一代码只请求一次；解析不到成立日期时 setupDate 为 null。
+     */
+    public FundSetupInfo getSetupInfo(String code) {
+        validateCode(code);
+        FundSetupInfo cached = setupInfoCache.get(code);
+        if (cached != null) {
+            return cached;
+        }
+        String body = getText(fundInfoUrl.formatted(code), "https://fund.eastmoney.com/");
+        Matcher nameMatcher = FUND_NAME.matcher(body);
+        if (!nameMatcher.find()) {
+            throw new BizException("无法获取场外基金 " + code + " 的名称，请确认基金代码有效");
+        }
+        LocalDate setupDate = null;
+        Matcher setupMatcher = SETUP_TIME.matcher(body);
+        if (setupMatcher.find()) {
+            try {
+                long timestamp = Long.parseLong(setupMatcher.group(1));
+                if (timestamp > 0) {
+                    if (timestamp < 100_000_000_000L) {
+                        timestamp *= 1000L;
+                    }
+                    LocalDate parsed = Instant.ofEpochMilli(timestamp).atZone(MARKET_ZONE).toLocalDate();
+                    if (!parsed.isBefore(EARLIEST_FUND_DATE) && !parsed.isAfter(LocalDate.now(MARKET_ZONE))) {
+                        setupDate = parsed;
+                    }
+                }
+            } catch (NumberFormatException | java.time.DateTimeException e) {
+                log.warn("Invalid Data_setupTime for {}: {}", code, e.getMessage());
+            }
+        }
+        FundSetupInfo info = new FundSetupInfo(nameMatcher.group(1), setupDate);
+        setupInfoCache.put(code, info);
+        return info;
+    }
+
+    public record FundSetupInfo(String name, LocalDate setupDate) {
     }
 
     private OffExchangeFundNavPoint parsePoint(JsonNode row, String code) {
@@ -133,16 +182,6 @@ public class EastmoneyOffExchangeFundClient {
         return getJson(historyUrl + query, "https://fundf10.eastmoney.com/");
     }
 
-    private String fetchFundName(String code) {
-        String url = fundInfoUrl.formatted(code);
-        String body = getText(url, "https://fund.eastmoney.com/");
-        Matcher matcher = FUND_NAME.matcher(body);
-        if (!matcher.find()) {
-            throw new BizException("无法获取场外基金 " + code + " 的名称，请确认基金代码有效");
-        }
-        return matcher.group(1);
-    }
-
     private JsonNode getJson(String url, String referer) {
         try {
             return OBJECT_MAPPER.readTree(getText(url, referer));
@@ -175,7 +214,7 @@ public class EastmoneyOffExchangeFundClient {
             throw new BizException("连接基金净值服务失败，请稍后重试");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new BizException("基金净值查询被中断，请稍后重试");
+            throw new SyncTaskCancelledException("基金净值查询被中断，请稍后重试");
         } catch (IllegalArgumentException e) {
             throw new BizException("基金净值服务地址无效");
         } finally {

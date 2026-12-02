@@ -2,6 +2,7 @@ package com.collect.finance.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.collect.common.exception.BizException;
+import com.collect.finance.dto.HistoryCacheCoverage;
 import com.collect.finance.dto.StockHistoryPoint;
 import com.collect.finance.dto.StockHistoryResponse;
 import com.collect.finance.entity.StockHistoryCacheRecord;
@@ -37,6 +38,10 @@ public class StockHistoryCacheService {
         if (!records.isEmpty()) {
             mapper.upsertBatch(records);
         }
+    }
+
+    public HistoryCacheCoverage coverage(String code) {
+        return mapper.selectCoverage(code);
     }
 
     public StockHistoryResponse get(String code, LocalDate startDate, LocalDate endDate) {

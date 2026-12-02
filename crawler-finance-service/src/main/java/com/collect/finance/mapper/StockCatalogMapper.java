@@ -89,6 +89,16 @@ public interface StockCatalogMapper extends BaseMapper<StockCatalog> {
             """)
     StockCatalogItem selectCatalogItem(@Param("code") String code);
 
+    @Select("SELECT market FROM stock_catalog WHERE code = #{code}")
+    String selectMarket(@Param("code") String code);
+
+    @Select("""
+            SELECT established_date
+            FROM stock_profile
+            WHERE code = #{code}
+            """)
+    String selectEstablishedDate(@Param("code") String code);
+
     @Insert("""
             INSERT INTO stock_profile (
                 code, company_name, former_names, legal_representative, registered_capital,

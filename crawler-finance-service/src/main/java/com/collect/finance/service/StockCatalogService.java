@@ -86,6 +86,23 @@ public class StockCatalogService {
         return result;
     }
 
+    /**
+     * 抓取东方财富公司资料并写入 stock_profile，不校验目录之外的数据；
+     * 供历史行情同步前补齐成立日期等档案数据。
+     */
+    public void syncProfile(String rawCode) {
+        String code = normalizeCode(rawCode);
+        String market = catalogMapper.selectMarket(code);
+        if (market == null || market.isBlank()) {
+            throw new BizException("股票目录中没有该股票，请先同步股票列表");
+        }
+        StockCatalogItem item = new StockCatalogItem();
+        item.setCode(code);
+        item.setMarket(market);
+        profileClient.enrich(item);
+        catalogMapper.upsertStockProfile(item);
+    }
+
     private void attachQuote(StockCatalogItem item) {
         InvestmentQuote quote = quoteClient.getQuote(item.getCode());
         item.setCurrentPrice(quote.getCurrentPrice());

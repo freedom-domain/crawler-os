@@ -1,6 +1,7 @@
 package com.collect.finance.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.collect.finance.dto.HistoryCacheCoverage;
 import com.collect.finance.dto.FundManagementItem;
 import com.collect.finance.entity.FundHistoryCacheKey;
 import com.collect.finance.entity.FundHistoryCacheRecord;
@@ -44,6 +45,28 @@ public interface FundHistoryCacheMapper extends BaseMapper<FundHistoryCacheRecor
             ORDER BY fund_type, code, frequency
             """)
     List<FundHistoryCacheKey> selectCachedKeys();
+
+    @Select("""
+            SELECT c.frequency AS frequency, c.pointCount AS pointCount,
+                   c.earliestDate AS earliestDate, c.latestDate AS latestDate,
+                   c.maxGapDays AS maxGapDays
+            FROM (
+                SELECT g.frequency AS frequency,
+                       COUNT(*) AS pointCount,
+                       MIN(g.trade_date) AS earliestDate,
+                       MAX(g.trade_date) AS latestDate,
+                       COALESCE(MAX(g.gapDays), 0) AS maxGapDays
+                FROM (
+                    SELECT frequency, trade_date,
+                           DATEDIFF(trade_date,
+                                    LAG(trade_date) OVER (PARTITION BY frequency ORDER BY trade_date)) AS gapDays
+                    FROM fund_history_cache
+                    WHERE fund_type = #{fundType} AND code = #{code}
+                ) g
+                GROUP BY g.frequency
+            ) c
+            """)
+    List<HistoryCacheCoverage> selectCoverage(@Param("fundType") String fundType, @Param("code") String code);
 
     @Insert("""
             <script>

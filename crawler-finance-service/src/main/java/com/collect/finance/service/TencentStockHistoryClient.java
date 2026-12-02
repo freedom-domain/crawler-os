@@ -49,8 +49,12 @@ public class TencentStockHistoryClient {
         String dataKey = marketCode(code) + code;
         TreeMap<LocalDate, StockHistoryPoint> pointMap = new TreeMap<>();
         String name = code;
+        // 全量历史按一年一次分段请求，避免单次请求超出接口返回上限
         for (LocalDate chunkStart = startDate; !chunkStart.isAfter(endDate); ) {
-            LocalDate chunkEnd = chunkStart.plusDays(299);
+            if (Thread.currentThread().isInterrupted()) {
+                throw new SyncTaskCancelledException("历史行情同步已取消");
+            }
+            LocalDate chunkEnd = chunkStart.plusYears(1).minusDays(1);
             if (chunkEnd.isAfter(endDate)) {
                 chunkEnd = endDate;
             }
@@ -67,22 +71,27 @@ public class TencentStockHistoryClient {
                 name = quote.get(1).asText();
             }
             JsonNode rows = data.path("qfqday");
-            if (!rows.isArray()) {
-                throw new BizException("历史行情服务没有返回可用的价格序列");
-            }
-            for (JsonNode row : rows) {
-                StockHistoryPoint point = parsePoint(row, code);
-                if (point != null) {
-                    LocalDate date = LocalDate.parse(point.getDate());
-                    if (!date.isBefore(startDate) && !date.isAfter(endDate)) {
-                        pointMap.put(date, point);
+            if (rows.isArray()) {
+                for (JsonNode row : rows) {
+                    StockHistoryPoint point = parsePoint(row, code);
+                    if (point != null) {
+                        LocalDate date = LocalDate.parse(point.getDate());
+                        if (!date.isBefore(startDate) && !date.isAfter(endDate)) {
+                            pointMap.put(date, point);
+                        }
                     }
                 }
+            } else {
+                // 该年份没有行情数据（如尚未完成上市），继续下一年
+                log.debug("No day history rows for {} in {}-{}", code, chunkStart, chunkEnd);
             }
             chunkStart = chunkEnd.plusDays(1);
         }
 
         ArrayList<StockHistoryPoint> points = new ArrayList<>(pointMap.values());
+        if (points.isEmpty()) {
+            throw new BizException("历史行情服务在 " + startDate + " 至 " + endDate + " 没有返回可用的价格序列");
+        }
         BigDecimal previousClose = null;
         for (StockHistoryPoint point : points) {
             BigDecimal changePercent = previousClose == null || previousClose.signum() == 0
@@ -155,7 +164,7 @@ public class TencentStockHistoryClient {
             throw new BizException("历史行情服务连接失败，请稍后重试");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new BizException("历史行情查询被中断，请稍后重试");
+            throw new SyncTaskCancelledException("历史行情查询被中断，请稍后重试");
         } catch (IllegalArgumentException e) {
             throw new BizException("历史行情服务地址或股票代码无效");
         } finally {

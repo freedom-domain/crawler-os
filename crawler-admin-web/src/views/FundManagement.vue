@@ -288,6 +288,7 @@
             <el-descriptions-item label="拼音/助记码">{{ detail.pinyin || '暂无' }}</el-descriptions-item>
             <el-descriptions-item label="发行日期">{{ detail.issueDate || '暂无' }}</el-descriptions-item>
             <el-descriptions-item label="成立日期">{{ detail.establishedDate || '暂无' }}</el-descriptions-item>
+            <el-descriptions-item label="上市日期">{{ detail.listingDate || '暂无' }}</el-descriptions-item>
             <el-descriptions-item label="成立规模">{{ detail.establishmentScale || '暂无' }}</el-descriptions-item>
             <el-descriptions-item label="目录同步时间">{{ formatDateTime(detail.syncedAt) }}</el-descriptions-item>
             <el-descriptions-item label="档案更新时间">{{ formatDateTime(detail.profileUpdatedAt) }}</el-descriptions-item>
@@ -447,6 +448,7 @@ interface FundCatalogItem {
   fundFullName?: string | null
   issueDate?: string | null
   establishedDate?: string | null
+  listingDate?: string | null
   establishmentScale?: string | null
   netAssetScale?: string | null
   netAssetScaleAsOf?: string | null

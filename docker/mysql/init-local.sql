@@ -773,6 +773,7 @@ CREATE TABLE IF NOT EXISTS fund_profile (
     fund_full_name VARCHAR(255),
     issue_date VARCHAR(64),
     established_date VARCHAR(64),
+    listing_date VARCHAR(64),
     establishment_scale VARCHAR(128),
     net_asset_scale VARCHAR(128),
     net_asset_scale_as_of VARCHAR(64),

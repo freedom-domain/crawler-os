@@ -47,6 +47,8 @@ public class EastmoneyFundProfileClient {
         item.setFundFullName(fields.get("基金全称"));
         item.setIssueDate(fields.get("发行日期"));
         setEstablishment(fields.get("成立日期/规模"), item);
+        // 部分上市基金的基本概况带“上市日期”行，缺失时由行情接口 f26 补齐
+        item.setListingDate(fields.get("上市日期"));
         setScale(fields.get("净资产规模"), item, true);
         setScale(fields.get("份额规模"), item, false);
         item.setManagementCompany(fields.get("基金管理人"));

@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 
@@ -85,6 +86,7 @@ public interface FundCatalogMapper extends BaseMapper<FundCatalog> {
                    p.fund_full_name AS fundFullName,
                    p.issue_date AS issueDate,
                    p.established_date AS establishedDate,
+                   p.listing_date AS listingDate,
                    p.establishment_scale AS establishmentScale,
                    p.net_asset_scale AS netAssetScale,
                    p.net_asset_scale_as_of AS netAssetScaleAsOf,
@@ -179,9 +181,31 @@ public interface FundCatalogMapper extends BaseMapper<FundCatalog> {
             """)
     FundCatalogItem selectCatalogItem(@Param("fundType") String fundType, @Param("code") String code);
 
+    @Select("""
+            SELECT established_date
+            FROM fund_profile
+            WHERE fund_type = #{fundType} AND code = #{code}
+            """)
+    String selectEstablishedDate(@Param("fundType") String fundType, @Param("code") String code);
+
+    @Select("""
+            SELECT listing_date
+            FROM fund_profile
+            WHERE fund_type = #{fundType} AND code = #{code}
+            """)
+    String selectListingDate(@Param("fundType") String fundType, @Param("code") String code);
+
+    @Update("""
+            UPDATE fund_profile
+            SET listing_date = #{listingDate}
+            WHERE fund_type = #{fundType} AND code = #{code}
+            """)
+    int updateListingDate(@Param("fundType") String fundType, @Param("code") String code,
+                          @Param("listingDate") String listingDate);
+
     @Insert("""
             INSERT INTO fund_profile (
-                fund_type, code, fund_full_name, issue_date, established_date, establishment_scale,
+                fund_type, code, fund_full_name, issue_date, established_date, listing_date, establishment_scale,
                 net_asset_scale, net_asset_scale_as_of, share_scale, share_scale_as_of,
                 management_company, custodian, manager_names, distribution_since_launch,
                 management_fee_rate, custodian_fee_rate, service_fee_rate,
@@ -190,6 +214,7 @@ public interface FundCatalogMapper extends BaseMapper<FundCatalog> {
                 investment_scope, investment_strategy, dividend_policy, risk_return_feature
             ) VALUES (
                 #{item.fundType}, #{item.code}, #{item.fundFullName}, #{item.issueDate}, #{item.establishedDate},
+                #{item.listingDate},
                 #{item.establishmentScale}, #{item.netAssetScale}, #{item.netAssetScaleAsOf}, #{item.shareScale},
                 #{item.shareScaleAsOf}, #{item.managementCompany}, #{item.custodian}, #{item.managerNames},
                 #{item.distributionSinceLaunch}, #{item.managementFeeRate}, #{item.custodianFeeRate},
@@ -202,6 +227,7 @@ public interface FundCatalogMapper extends BaseMapper<FundCatalog> {
                 fund_full_name = VALUES(fund_full_name),
                 issue_date = VALUES(issue_date),
                 established_date = VALUES(established_date),
+                listing_date = VALUES(listing_date),
                 establishment_scale = VALUES(establishment_scale),
                 net_asset_scale = VALUES(net_asset_scale),
                 net_asset_scale_as_of = VALUES(net_asset_scale_as_of),

@@ -1,12 +1,15 @@
 package com.collect.finance.service;
 
 import com.collect.common.exception.BizException;
+import com.collect.finance.dto.FullHistorySyncResult;
+import com.collect.finance.dto.HistoryCacheCoverage;
 import com.collect.finance.dto.StockBacktestComparison;
 import com.collect.finance.dto.StockBacktestEntry;
 import com.collect.finance.dto.StockBacktestRequest;
 import com.collect.finance.dto.StockBacktestResponse;
 import com.collect.finance.dto.StockHistoryPoint;
 import com.collect.finance.dto.StockHistoryResponse;
+import com.collect.finance.mapper.StockCatalogMapper;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -22,6 +25,8 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class StockInvestmentBacktestService {
@@ -30,20 +35,33 @@ public class StockInvestmentBacktestService {
     private static final BigDecimal MIN_COMMISSION = new BigDecimal("5.00");
     private static final long LOT_SIZE = 100;
     private static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Shanghai");
+    /** 档案日期兼容两种抓取格式：1999-11-20 与 1999年11月20日。 */
+    private static final Pattern DATE_IN_TEXT = Pattern.compile("(\\d{4})[年-](\\d{1,2})[月-](\\d{1,2})");
+    /** 成立日期无法确定时使用的历史起点哨兵值。 */
+    private static final LocalDate FALLBACK_START_DATE = LocalDate.of(1900, 1, 1);
+    /** 最新缓存日期距今天不超过该天数才视为已覆盖。 */
+    private static final int CACHE_FRESHNESS_TOLERANCE_DAYS = 4;
+    /** 相邻缓存交易日日历间隔超过该天数视为中间缺失。 */
+    private static final int CACHE_GAP_TOLERANCE_DAYS = 60;
+    /** 股份公司成立到首发上市存在多年空窗，缓存起点检查容忍该天数。 */
+    private static final int STOCK_HEAD_TOLERANCE_DAYS = 3650;
 
     private final TencentStockHistoryClient historyClient;
     private final EastmoneyHistoryClient eastmoneyHistoryClient;
     private final StockHistoryCacheService historyCacheService;
     private final HistorySyncSettingService historySyncSettingService;
+    private final StockCatalogMapper stockCatalogMapper;
 
     public StockInvestmentBacktestService(TencentStockHistoryClient historyClient,
                                           EastmoneyHistoryClient eastmoneyHistoryClient,
                                           StockHistoryCacheService historyCacheService,
-                                          HistorySyncSettingService historySyncSettingService) {
+                                          HistorySyncSettingService historySyncSettingService,
+                                          StockCatalogMapper stockCatalogMapper) {
         this.historyClient = historyClient;
         this.eastmoneyHistoryClient = eastmoneyHistoryClient;
         this.historyCacheService = historyCacheService;
         this.historySyncSettingService = historySyncSettingService;
+        this.stockCatalogMapper = stockCatalogMapper;
     }
 
     public StockHistoryResponse history(String rawCode, String rawStartDate, String rawEndDate, String source,
@@ -67,11 +85,51 @@ public class StockInvestmentBacktestService {
         return provider == null || provider.isBlank() ? "TENCENT" : provider.trim().toUpperCase(java.util.Locale.ROOT);
     }
 
-    public int syncAllHistory(String rawCode) {
+    public FullHistorySyncResult syncAllHistory(String rawCode) {
         String code = normalizeCode(rawCode);
-        StockHistoryResponse response = historyClient.getHistory(
-                code, LocalDate.of(1900, 1, 1), LocalDate.now(MARKET_ZONE));
-        return response.getPoints().size();
+        LocalDate endDate = LocalDate.now(MARKET_ZONE);
+        LocalDate startDate = resolveEstablishedDate(code);
+        HistoryCacheCoverage coverage = historyCacheService.coverage(code);
+        if (coverage != null && coverage.getPointCount() != null && coverage.getPointCount() > 0
+                && coverage.getLatestDate() != null
+                && !coverage.getLatestDate().isBefore(endDate.minusDays(CACHE_FRESHNESS_TOLERANCE_DAYS))
+                && (coverage.getMaxGapDays() == null
+                    || coverage.getMaxGapDays() <= CACHE_GAP_TOLERANCE_DAYS)
+                && headCovered(coverage, startDate)) {
+            int cachedPoints = coverage.getPointCount().intValue();
+            return new FullHistorySyncResult(cachedPoints,
+                    "缓存已覆盖全部交易日，跳过同步（" + cachedPoints + " 个数据点）", true);
+        }
+        StockHistoryResponse response = historyClient.getHistory(code, startDate, endDate);
+        return new FullHistorySyncResult(response.getPoints().size(),
+                (FALLBACK_START_DATE.equals(startDate)
+                        ? "未能确定成立日期；" : "自 " + startDate + " 起") + "按年同步日线完成", true);
+    }
+
+    /**
+     * 历史行情起点：股票档案的成立日期；取不到时回退到 1900-01-01 哨兵。
+     */
+    private LocalDate resolveEstablishedDate(String code) {
+        String raw = stockCatalogMapper.selectEstablishedDate(code);
+        if (raw == null || raw.isBlank()) {
+            return FALLBACK_START_DATE;
+        }
+        Matcher matcher = DATE_IN_TEXT.matcher(raw);
+        if (!matcher.find()) {
+            return FALLBACK_START_DATE;
+        }
+        try {
+            LocalDate date = LocalDate.of(Integer.parseInt(matcher.group(1)),
+                    Integer.parseInt(matcher.group(2)), Integer.parseInt(matcher.group(3)));
+            return date.isAfter(LocalDate.now(MARKET_ZONE)) ? FALLBACK_START_DATE : date;
+        } catch (RuntimeException exception) {
+            return FALLBACK_START_DATE;
+        }
+    }
+
+    private boolean headCovered(HistoryCacheCoverage coverage, LocalDate startDate) {
+        return FALLBACK_START_DATE.equals(startDate) || (coverage.getEarliestDate() != null
+                && !coverage.getEarliestDate().isAfter(startDate.plusDays(STOCK_HEAD_TOLERANCE_DAYS)));
     }
 
     public StockBacktestResponse simulate(StockBacktestRequest request) {

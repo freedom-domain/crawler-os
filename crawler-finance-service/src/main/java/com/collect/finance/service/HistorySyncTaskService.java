@@ -96,6 +96,8 @@ public class HistorySyncTaskService {
             return get(id, rawPage, rawPageSize);
         }
         if (taskMapper.requestCancellation(id) == 1) {
+            // 立即中断正在执行的同步（进行中的请求/分段循环马上停止）
+            runner.requestCancellation(id);
             return get(id, rawPage, rawPageSize);
         }
         task = taskMapper.selectById(id);
