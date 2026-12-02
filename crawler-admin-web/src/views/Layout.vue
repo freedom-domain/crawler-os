@@ -1,15 +1,15 @@
 <template>
-  <el-container class="layout">
+  <el-container :class="['layout', { 'is-mobile': mobile }]">
     <el-overlay v-if="mobile && drawerOpen" class="drawer-mask" @click="drawerOpen = false" />
-    <el-aside :width="collapsed ? '72px' : '236px'" :class="['aside', { 'is-collapsed': collapsed, 'is-mobile': mobile, 'is-open': drawerOpen }]">
+    <el-aside :width="menuCollapsed ? '72px' : '236px'" :class="['aside', { 'is-collapsed': menuCollapsed, 'is-mobile': mobile, 'is-open': drawerOpen }]">
       <div class="logo">
         <img class="logo-mark" src="/crawleros-icon.svg" alt="" />
-        <span v-if="!collapsed" class="logo-copy">Crawler<span>OS</span></span>
+        <span v-if="!menuCollapsed" class="logo-copy">Crawler<span>OS</span></span>
       </div>
       <div class="menu-scroll">
         <el-menu
           :default-active="route.path"
-          :collapse="collapsed"
+          :collapse="menuCollapsed"
           :unique-opened="true"
           @select="handleMenuSelect"
           background-color="transparent"
@@ -163,6 +163,9 @@ const isMobileViewport = () =>
     Math.max(window.innerWidth, window.innerHeight) < 1024)
 const mobile = ref(isMobileViewport())
 const drawerOpen = ref(false)
+// 实际渲染用的收起状态：移动端侧边栏是 236px 抽屉，忽略桌面端收起状态、强制完全展开渲染，
+// 回到桌面端自动恢复用户保存的收起状态；宽度、菜单、logo 与按钮图标均以此同步
+const menuCollapsed = computed(() => !mobile.value && collapsed.value)
 const tabsViewport = ref<HTMLElement | null>(null)
 const tabElements = new Map<string, HTMLElement>()
 const canScrollTabsLeft = ref(false)
@@ -319,7 +322,7 @@ watch(() => route.fullPath, openCurrentTab, { immediate: true, flush: 'post' })
 watch(tabs, () => {
   void nextTick(updateTabScrollState)
 }, { deep: true, flush: 'post' })
-watch(collapsed, () => {
+watch(menuCollapsed, () => {
   void nextTick(updateTabScrollState)
 })
 
@@ -632,25 +635,25 @@ const handleCommand = async (cmd: string) => {
   :deep(.el-main) { padding: 20px; }
   .user-label { display: none; }
 }
-@media (max-width: 767px) {
-  .layout { min-width: 0; height: 100dvh; }
-  .aside {
-    position: fixed;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    width: 236px !important;
-    display: flex;
-    flex-direction: column;
-    z-index: 2100;
-    transform: translateX(-100%);
-    transition: transform 0.25s ease;
-  }
-  .aside.is-open { transform: translateX(0); }
-  .header { height: 56px; }
-  .collapse-btn { margin: 0 14px; }
-  .tab-strip { margin-left: 14px; margin-right: 12px; }
-  .user-info { margin-right: 12px; }
-  :deep(.el-main) { padding: 14px; }
+/* 移动端形态全部由 JS 的 mobile 状态驱动（isMobileViewport 与按钮同判断源），
+   避免 CSS 断点只看宽度、与含横屏短边规则的按钮判断不一致导致图标与菜单不同步 */
+.layout.is-mobile { min-width: 0; height: 100dvh; }
+.layout.is-mobile .aside {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 236px !important;
+  display: flex;
+  flex-direction: column;
+  z-index: 2100;
+  transform: translateX(-100%);
+  transition: transform 0.25s ease;
 }
+.layout.is-mobile .aside.is-open { transform: translateX(0); }
+.layout.is-mobile .header { height: 56px; }
+.layout.is-mobile .collapse-btn { margin: 0 14px; }
+.layout.is-mobile .tab-strip { margin-left: 14px; margin-right: 12px; }
+.layout.is-mobile .user-info { margin-right: 12px; }
+.layout.is-mobile :deep(.el-main) { padding: 14px; }
 </style>
