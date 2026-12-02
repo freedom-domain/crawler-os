@@ -203,10 +203,10 @@ public class EastmoneyOffExchangeFundClient {
                     .header("Accept", "application/json, text/javascript, */*")
                     .GET()
                     .build();
-            HttpResponse<String> response = HTTP_CLIENT.send(
-                    request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response = sendWithRetry(request);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new BizException("基金净值服务暂不可用，HTTP " + response.statusCode());
+                throw new BizException("基金净值服务暂不可用，HTTP " + response.statusCode()
+                        + "，已自动重试仍被限流，请稍后再试或调大请求间隔");
             }
             return response.body();
         } catch (IOException e) {
@@ -221,6 +221,25 @@ public class EastmoneyOffExchangeFundClient {
             if (acquired) {
                 requestLimiter.release();
             }
+        }
+    }
+
+    /**
+     * 连续请求可能被对端限流（HTTP 429/5xx），按指数退避自动重试；
+     * 重试等待期间收到中断（任务取消）立即停止。
+     */
+    private HttpResponse<String> sendWithRetry(HttpRequest request) throws IOException, InterruptedException {
+        for (int attempt = 0; ; attempt++) {
+            HttpResponse<String> response = HTTP_CLIENT.send(request,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (HistoryHttpRetry.isTransient(response.statusCode()) && attempt < HistoryHttpRetry.MAX_RETRIES) {
+                long waitMillis = HistoryHttpRetry.backoffMillis(attempt);
+                log.warn("Eastmoney NAV service throttled with HTTP {}, retrying {}/{} after {}ms",
+                        response.statusCode(), attempt + 1, HistoryHttpRetry.MAX_RETRIES, waitMillis);
+                Thread.sleep(waitMillis);
+                continue;
+            }
+            return response;
         }
     }
 

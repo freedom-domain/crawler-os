@@ -29,6 +29,8 @@ import java.util.TreeMap;
 public class TencentStockHistoryClient {
 
     private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+            // gtimg 对 HTTP/2 连接复用易返回 501，固定走 HTTP/1.1
+            .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(5))
             .build();
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
@@ -149,10 +151,10 @@ public class TencentStockHistoryClient {
                     .header("Accept", "application/json, text/plain, */*")
                     .GET()
                     .build();
-            HttpResponse<String> response = HTTP_CLIENT.send(request,
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response = sendWithRetry(request);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new BizException("历史行情服务暂不可用，HTTP " + response.statusCode());
+                throw new BizException("历史行情服务暂不可用，HTTP " + response.statusCode()
+                        + "，已自动重试仍被限流，请稍后再试或调大请求间隔");
             }
             JsonNode root = OBJECT_MAPPER.readTree(response.body());
             if (root == null || !root.isObject()) {
@@ -171,6 +173,25 @@ public class TencentStockHistoryClient {
             if (acquired) {
                 requestLimiter.release();
             }
+        }
+    }
+
+    /**
+     * 连续请求可能被对端限流（HTTP 429/5xx），按指数退避自动重试；
+     * 重试等待期间收到中断（任务取消）立即停止。
+     */
+    private HttpResponse<String> sendWithRetry(HttpRequest request) throws IOException, InterruptedException {
+        for (int attempt = 0; ; attempt++) {
+            HttpResponse<String> response = HTTP_CLIENT.send(request,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (HistoryHttpRetry.isTransient(response.statusCode()) && attempt < HistoryHttpRetry.MAX_RETRIES) {
+                long waitMillis = HistoryHttpRetry.backoffMillis(attempt);
+                log.warn("Tencent stock history service throttled with HTTP {}, retrying {}/{} after {}ms",
+                        response.statusCode(), attempt + 1, HistoryHttpRetry.MAX_RETRIES, waitMillis);
+                Thread.sleep(waitMillis);
+                continue;
+            }
+            return response;
         }
     }
 

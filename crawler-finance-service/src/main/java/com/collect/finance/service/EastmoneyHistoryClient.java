@@ -110,10 +110,10 @@ public class EastmoneyHistoryClient {
                 throw new BizException("不支持的备用历史行情 API：" + provider);
             }
             HttpRequest request = eastmoneyRequest(instrumentType, code, startDate, endDate, frequency);
-            HttpResponse<String> response = HTTP_CLIENT.send(request,
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response = sendWithRetry(request);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new BizException(provider + " 历史行情 API 请求失败，HTTP " + response.statusCode());
+                throw new BizException(provider + " 历史行情 API 请求失败，HTTP " + response.statusCode()
+                        + "，已自动重试仍被限流，请稍后再试或调大请求间隔");
             }
             JsonNode responseJson = OBJECT_MAPPER.readTree(response.body());
             return parseEastmoneyResponse(responseJson, code);
@@ -122,13 +122,32 @@ public class EastmoneyHistoryClient {
             throw new BizException(provider + " 历史行情 API 连接失败，请稍后重试");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new BizException("历史行情查询被中断，请稍后重试");
+            throw new SyncTaskCancelledException("历史行情查询被中断，请稍后重试");
         } catch (IllegalArgumentException e) {
             throw new BizException("历史行情 API 地址或参数无效");
         } finally {
             if (acquired) {
                 requestLimiter.release();
             }
+        }
+    }
+
+    /**
+     * 连续请求可能被对端限流（HTTP 429/5xx），按指数退避自动重试；
+     * 重试等待期间收到中断（任务取消）立即停止。
+     */
+    private HttpResponse<String> sendWithRetry(HttpRequest request) throws IOException, InterruptedException {
+        for (int attempt = 0; ; attempt++) {
+            HttpResponse<String> response = HTTP_CLIENT.send(request,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (HistoryHttpRetry.isTransient(response.statusCode()) && attempt < HistoryHttpRetry.MAX_RETRIES) {
+                long waitMillis = HistoryHttpRetry.backoffMillis(attempt);
+                log.warn("Eastmoney history service throttled with HTTP {}, retrying {}/{} after {}ms",
+                        response.statusCode(), attempt + 1, HistoryHttpRetry.MAX_RETRIES, waitMillis);
+                Thread.sleep(waitMillis);
+                continue;
+            }
+            return response;
         }
     }
 
