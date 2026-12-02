@@ -77,6 +77,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -2102,7 +2106,6 @@ public class RagService {
             filter = combineFilters(filter, groupFilter);
         }
 
-        List<RagDtos.SourceReference> sources = new ArrayList<>();
         List<AiKnowledgeBase> searchTargets = knowledgeBases.isEmpty()
                 ? java.util.Collections.singletonList(null)
                 : knowledgeBases;
@@ -2124,168 +2127,55 @@ public class RagService {
         trace.setWeights(routeWeights);
         log.info("RAG 检索决策: question={}, decision={}",
                 safeLogValue(request.getQuestion(), 128), plan.reason());
-        // 语义召回：召回前用 chat 模型把问题改写为语义变体（结合近期对话），失败时退化为无语义召回
-        List<String> semanticQueries = plan.uses(RecallRoute.SEMANTIC)
-                ? rewriteQuestionForRecall(request.getQuestion(), history, rag)
-                : List.of();
-        trace.setSemanticQueries(semanticQueries);
+        // 寒暄与能力询问类问题按决策跳过检索，直接结合对话历史作答
+        List<AiKnowledgeBase> kbTargets = plan.skipRetrieval()
+                ? List.<AiKnowledgeBase>of() : searchTargets;
         // 列举/汇总类问题抬升单文档 chunk 上限，避免长文档只贡献一个章节导致列举不完整
         int effectiveMaxChunksPerDocument = Math.max(maxChunksPerDocument, plan.chunksPerDocumentFloor());
         trace.setMaxChunksPerDocument(effectiveMaxChunksPerDocument);
+
+        // 多知识库召回并行执行（虚拟线程）：各知识库的模型查询、embedding、多路召回、融合与重排互不依赖，
+        // 串行执行时延迟是各知识库之和，并行后接近最慢的一个。跨库共用的排序/门控/去重仍在上层串行执行。
+        // 语义改写也在后台并行：各知识库检索任务需要改写结果时等待它完成，且只在真正参与检索时启动。
+        final RagProperties.Rag searchRag = rag;
+        final ObjectNode searchFilter = filter;
+        List<RagDtos.SourceReference> sources = new ArrayList<>();
         Map<String, Double> bestDenseByDocument = new HashMap<>();
         int candidateCount = 0;
         int recallPoolSize = 0;
         boolean reranked = false;
-        // 寒暄与能力询问类问题按决策跳过检索，直接结合对话历史作答
-        for (AiKnowledgeBase knowledgeBase : plan.skipRetrieval() ? List.<AiKnowledgeBase>of() : searchTargets) {
-            AiRagVectorModel knowledgeVectorModel = knowledgeBase == null
-                    ? null : vectorModelMapper.selectById(knowledgeBase.getVectorModelId());
-            if (knowledgeBase != null && knowledgeVectorModel == null) {
-                throw new BizException("知识库向量模型不存在");
-            }
-            String vectorIndex = knowledgeBase == null
-                    ? properties.resolveVectorIndex()
-                    : resolveKnowledgeVectorIndex(knowledgeVectorModel);
-            AiRagRerankModel rerankModel = knowledgeBase == null || knowledgeBase.getRerankModelId() == null
-                    ? null : rerankModelMapper.selectById(knowledgeBase.getRerankModelId());
-            if (knowledgeBase != null && knowledgeBase.getRerankModelId() != null && rerankModel == null) {
-                throw new BizException("知识库关联的重排模型不存在");
-            }
-            int configuredCandidateCount = rerankModel == null || knowledgeVectorModel == null
-                    || knowledgeVectorModel.getTopK() == null
-                    ? topK
-                    : Math.max(1, Math.min(knowledgeVectorModel.getTopK(), 20));
-            int requestedCandidateCount = request.getRecallTopK() == null
-                    ? configuredCandidateCount
-                    : Math.max(1, Math.min(request.getRecallTopK(), 20));
-            // 动态 TopK：重排返回以聊天窗口的返回数量为主，召回池不得小于返回数量，
-            // 再按意图放大（不超过配置上限），列举/汇总类问题需要更深的候选池
-            recallPoolSize = plan.resolveRecallPool(
-                    Math.max(requestedCandidateCount, topK), topK, retrievalStrategy);
-            int dimensions = knowledgeVectorModel != null && knowledgeVectorModel.getDimensions() != null
-                    ? knowledgeVectorModel.getDimensions()
-                    : properties.resolveDimensions();
-            String vectorField = properties.resolveVectorField();
-            // 原问题 + 改写变体合并为一次批量 embedding 调用（服务端支持数组输入），失败回退逐条请求
-            List<List<Double>> recallVectors = null;
-            if (!semanticQueries.isEmpty()) {
-                List<String> recallTexts = new ArrayList<>();
-                recallTexts.add(request.getQuestion());
-                recallTexts.addAll(semanticQueries);
-                try {
-                    recallVectors = knowledgeVectorModel == null
-                            ? createEmbeddings(recallTexts)
-                            : createEmbeddings(recallTexts, knowledgeVectorModel, dimensions);
-                } catch (Exception e) {
-                    log.warn("召回向量批量向量化失败，回退逐条请求: error={}", e.getMessage());
-                }
-            }
-            List<Double> queryVector;
-            List<List<Double>> semanticVectors = new ArrayList<>();
-            if (recallVectors != null) {
-                queryVector = recallVectors.get(0);
-                for (int i = 1; i < recallVectors.size(); i++) {
-                    semanticVectors.add(recallVectors.get(i));
-                }
-            } else {
-                queryVector = knowledgeVectorModel == null
-                        ? createEmbedding(request.getQuestion())
-                        : createEmbedding(request.getQuestion(), knowledgeVectorModel, dimensions);
-                // 语义召回：批量失败时改写变体用当前召回模型逐一向量化，失败跳过该变体
-                for (String semanticQuery : semanticQueries) {
-                    try {
-                        semanticVectors.add(knowledgeVectorModel == null
-                                ? createEmbedding(semanticQuery)
-                                : createEmbedding(semanticQuery, knowledgeVectorModel, dimensions));
-                    } catch (Exception e) {
-                        log.warn("语义召回变体向量化失败，跳过该变体: query={}, error={}",
-                                semanticQuery, e.getMessage());
-                    }
-                }
-            }
+        List<String> semanticQueries = List.of();
+        if (!kbTargets.isEmpty()) {
+            ExecutorService virtualExecutor = Executors.newVirtualThreadPerTaskExecutor();
             try {
-                // 多路召回列表：原始向量 + 各语义变体向量 + 关键词 + 结构化精确匹配，联合加权 RRF 融合
-                List<List<RagDtos.SourceReference>> recallLists = new ArrayList<>();
-                List<Double> fusionWeights = new ArrayList<>();
-                recallLists.add(searchVectorCandidates(vectorIndex, vectorField,
-                        queryVector, dimensions, recallPoolSize, RecallRoute.VECTOR, knowledgeBase, filter));
-                fusionWeights.add(plan.weightOf(RecallRoute.VECTOR));
-                for (List<Double> semanticVector : semanticVectors) {
-                    try {
-                        recallLists.add(searchVectorCandidates(vectorIndex, vectorField,
-                                semanticVector, dimensions, recallPoolSize, RecallRoute.SEMANTIC,
-                                knowledgeBase, filter));
-                        fusionWeights.add(plan.weightOf(RecallRoute.SEMANTIC));
-                    } catch (Exception e) {
-                        log.warn("语义召回向量检索失败，跳过该变体: index={}, error={}",
-                                safeLogValue(vectorIndex, 128), e.getMessage());
-                    }
+                CompletableFuture<List<String>> rewriteFuture = plan.uses(RecallRoute.SEMANTIC)
+                        ? CompletableFuture.supplyAsync(
+                                () -> rewriteQuestionForRecall(request.getQuestion(), history, searchRag),
+                                virtualExecutor)
+                        : CompletableFuture.completedFuture(List.of());
+                List<CompletableFuture<KnowledgeBaseSearchResult>> kbFutures = new ArrayList<>();
+                for (AiKnowledgeBase knowledgeBase : kbTargets) {
+                    kbFutures.add(CompletableFuture.supplyAsync(
+                            () -> searchKnowledgeBase(knowledgeBase, request, plan,
+                                    retrievalStrategy, topK, effectiveMaxChunksPerDocument, searchFilter,
+                                    rewriteFuture),
+                            virtualExecutor));
                 }
-                // 混合召回：IK 全文检索路并入联合 RRF 融合
-                if (plan.uses(RecallRoute.KEYWORD)) {
-                    recallLists.add(searchFullTextCandidates(
-                            vectorIndex, request.getQuestion(), recallPoolSize, RecallRoute.KEYWORD,
-                            knowledgeBase, filter));
-                    fusionWeights.add(plan.weightOf(RecallRoute.KEYWORD));
+                for (CompletableFuture<KnowledgeBaseSearchResult> future : kbFutures) {
+                    KnowledgeBaseSearchResult result = awaitKnowledgeBaseResult(future);
+                    sources.addAll(result.sources());
+                    result.bestDenseByDocument().forEach(
+                            (id, score) -> bestDenseByDocument.merge(id, score, Math::max));
+                    candidateCount += result.candidateCount();
+                    reranked = reranked || result.reranked();
+                    recallPoolSize = result.recallPoolSize();
                 }
-                // 结构化/精确召回：引号短语、编号、URL、文件名等信号做短语级精确匹配
-                if (plan.uses(RecallRoute.STRUCTURED)) {
-                    List<String> exactTerms = new ArrayList<>(plan.phrases());
-                    exactTerms.addAll(plan.identifiers());
-                    List<RagDtos.SourceReference> structuredHits = searchStructuredCandidates(
-                            vectorIndex, exactTerms, recallPoolSize, knowledgeBase, filter);
-                    if (!structuredHits.isEmpty()) {
-                        recallLists.add(structuredHits);
-                        fusionWeights.add(plan.weightOf(RecallRoute.STRUCTURED));
-                    }
-                }
-                // 记录各文档的最佳向量相似度，供无重排路径的相关性门控兜底
-                for (List<RagDtos.SourceReference> recallList : recallLists) {
-                    for (RagDtos.SourceReference ref : recallList) {
-                        if (ref.getDenseScore() != null) {
-                            bestDenseByDocument.merge(ref.getId(), ref.getDenseScore(), Math::max);
-                        }
-                    }
-                }
-                List<RagDtos.SourceReference> fused = fuseRrfCandidates(
-                        recallLists, fusionWeights, effectiveMaxChunksPerDocument);
-                candidateCount += fused.size();
-                if (rerankModel != null && !fused.isEmpty()) {
-                    // 重排输入瘦身：按 RRF 顺序取前 N 条并用短文本（标题 + 摘要开头），
-                    // 避免 2000 字父块撑大 payload 拖慢重排；完整父块仅用于最终上下文组装
-                    List<RagDtos.SourceReference> rerankPool = fused.size() > RERANK_MAX_CANDIDATES
-                            ? new ArrayList<>(fused.subList(0, RERANK_MAX_CANDIDATES)) : fused;
-                    List<String> documents = rerankPool.stream()
-                            .map(candidate -> {
-                                String text = candidate.getTitle() + "\n" + candidate.getSnippet();
-                                return text.length() > RERANK_DOC_MAX_CHARS
-                                        ? text.substring(0, RERANK_DOC_MAX_CHARS) : text;
-                            })
-                            .toList();
-                    try {
-                        // 由重排 API 按 top_n = 返回数量返回最优的 topK 条；重排失败退化为 RRF 召回顺序
-                        List<RerankService.Result> ranked = rerankService.rerank(
-                                rerankModel, request.getQuestion(), documents, topK);
-                        for (RerankService.Result result : ranked) {
-                            RagDtos.SourceReference candidate = rerankPool.get(result.index());
-                            candidate.setScore(result.score());
-                            candidate.setRerankScore(result.score());
-                            sources.add(candidate);
-                        }
-                        // 仅在确实拿到重排分时标记，避免多知识库场景下用重排阈值过滤未重排路的结果
-                        reranked = reranked || !ranked.isEmpty();
-                    } catch (Exception e) {
-                        log.warn("重排失败，退化为 RRF 召回顺序: error={}", e.getMessage());
-                        sources.addAll(fused);
-                    }
-                } else {
-                    sources.addAll(fused);
-                }
-            } catch (Exception e) {
-                if (e instanceof IllegalStateException state) throw state;
-                throw new IllegalStateException("RAG 向量检索失败: " + e.getMessage(), e);
+                semanticQueries = rewriteFuture.join();
+            } finally {
+                virtualExecutor.close();
             }
         }
+        trace.setSemanticQueries(semanticQueries);
 
         sources.sort(Comparator.comparingDouble(RagDtos.SourceReference::getScore).reversed());
         // 相关性门控：有重排分按 cross-encoder 分，否则按向量 cosine；低于阈值不进入上下文，
@@ -4065,5 +3955,189 @@ public class RagService {
             bigrams.add(normalized.substring(i, i + 2));
         }
         return bigrams;
+    }
+
+    /**
+     * 单个知识库的检索流水线（虚拟线程执行，与其它知识库并行）：模型查询 → embedding → 多路召回 →
+     * 加权 RRF 融合 → 重排。返回各成分供上层合并；跨库共用的去重/门控仍在上层串行执行。
+     */
+    private KnowledgeBaseSearchResult searchKnowledgeBase(AiKnowledgeBase knowledgeBase,
+            RagDtos.QueryRequest request, RetrievalPlan plan, RetrievalStrategyProperties retrievalStrategy,
+            int topK, int effectiveMaxChunksPerDocument, ObjectNode filter,
+            CompletableFuture<List<String>> rewriteFuture) {
+        List<String> semanticQueries = rewriteFuture.join();
+        List<RagDtos.SourceReference> resultSources = new ArrayList<>();
+        Map<String, Double> resultBestDenseByDocument = new HashMap<>();
+        int resultCandidateCount = 0;
+        boolean resultReranked = false;
+        int resultRecallPoolSize = 0;
+            AiRagVectorModel knowledgeVectorModel = knowledgeBase == null
+                    ? null : vectorModelMapper.selectById(knowledgeBase.getVectorModelId());
+            if (knowledgeBase != null && knowledgeVectorModel == null) {
+                throw new BizException("知识库向量模型不存在");
+            }
+            String vectorIndex = knowledgeBase == null
+                    ? properties.resolveVectorIndex()
+                    : resolveKnowledgeVectorIndex(knowledgeVectorModel);
+            AiRagRerankModel rerankModel = knowledgeBase == null || knowledgeBase.getRerankModelId() == null
+                    ? null : rerankModelMapper.selectById(knowledgeBase.getRerankModelId());
+            if (knowledgeBase != null && knowledgeBase.getRerankModelId() != null && rerankModel == null) {
+                throw new BizException("知识库关联的重排模型不存在");
+            }
+            int configuredCandidateCount = rerankModel == null || knowledgeVectorModel == null
+                    || knowledgeVectorModel.getTopK() == null
+                    ? topK
+                    : Math.max(1, Math.min(knowledgeVectorModel.getTopK(), 20));
+            int requestedCandidateCount = request.getRecallTopK() == null
+                    ? configuredCandidateCount
+                    : Math.max(1, Math.min(request.getRecallTopK(), 20));
+            // 动态 TopK：重排返回以聊天窗口的返回数量为主，召回池不得小于返回数量，
+            // 再按意图放大（不超过配置上限），列举/汇总类问题需要更深的候选池
+            resultRecallPoolSize = plan.resolveRecallPool(
+                    Math.max(requestedCandidateCount, topK), topK, retrievalStrategy);
+            int dimensions = knowledgeVectorModel != null && knowledgeVectorModel.getDimensions() != null
+                    ? knowledgeVectorModel.getDimensions()
+                    : properties.resolveDimensions();
+            String vectorField = properties.resolveVectorField();
+            // 原问题 + 改写变体合并为一次批量 embedding 调用（服务端支持数组输入），失败回退逐条请求
+            List<List<Double>> recallVectors = null;
+            if (!semanticQueries.isEmpty()) {
+                List<String> recallTexts = new ArrayList<>();
+                recallTexts.add(request.getQuestion());
+                recallTexts.addAll(semanticQueries);
+                try {
+                    recallVectors = knowledgeVectorModel == null
+                            ? createEmbeddings(recallTexts)
+                            : createEmbeddings(recallTexts, knowledgeVectorModel, dimensions);
+                } catch (Exception e) {
+                    log.warn("召回向量批量向量化失败，回退逐条请求: error={}", e.getMessage());
+                }
+            }
+            List<Double> queryVector;
+            List<List<Double>> semanticVectors = new ArrayList<>();
+            if (recallVectors != null) {
+                queryVector = recallVectors.get(0);
+                for (int i = 1; i < recallVectors.size(); i++) {
+                    semanticVectors.add(recallVectors.get(i));
+                }
+            } else {
+                queryVector = knowledgeVectorModel == null
+                        ? createEmbedding(request.getQuestion())
+                        : createEmbedding(request.getQuestion(), knowledgeVectorModel, dimensions);
+                // 语义召回：批量失败时改写变体用当前召回模型逐一向量化，失败跳过该变体
+                for (String semanticQuery : semanticQueries) {
+                    try {
+                        semanticVectors.add(knowledgeVectorModel == null
+                                ? createEmbedding(semanticQuery)
+                                : createEmbedding(semanticQuery, knowledgeVectorModel, dimensions));
+                    } catch (Exception e) {
+                        log.warn("语义召回变体向量化失败，跳过该变体: query={}, error={}",
+                                semanticQuery, e.getMessage());
+                    }
+                }
+            }
+            try {
+                // 多路召回列表：原始向量 + 各语义变体向量 + 关键词 + 结构化精确匹配，联合加权 RRF 融合
+                List<List<RagDtos.SourceReference>> recallLists = new ArrayList<>();
+                List<Double> fusionWeights = new ArrayList<>();
+                recallLists.add(searchVectorCandidates(vectorIndex, vectorField,
+                        queryVector, dimensions, resultRecallPoolSize, RecallRoute.VECTOR, knowledgeBase, filter));
+                fusionWeights.add(plan.weightOf(RecallRoute.VECTOR));
+                for (List<Double> semanticVector : semanticVectors) {
+                    try {
+                        recallLists.add(searchVectorCandidates(vectorIndex, vectorField,
+                                semanticVector, dimensions, resultRecallPoolSize, RecallRoute.SEMANTIC,
+                                knowledgeBase, filter));
+                        fusionWeights.add(plan.weightOf(RecallRoute.SEMANTIC));
+                    } catch (Exception e) {
+                        log.warn("语义召回向量检索失败，跳过该变体: index={}, error={}",
+                                safeLogValue(vectorIndex, 128), e.getMessage());
+                    }
+                }
+                // 混合召回：IK 全文检索路并入联合 RRF 融合
+                if (plan.uses(RecallRoute.KEYWORD)) {
+                    recallLists.add(searchFullTextCandidates(
+                            vectorIndex, request.getQuestion(), resultRecallPoolSize, RecallRoute.KEYWORD,
+                            knowledgeBase, filter));
+                    fusionWeights.add(plan.weightOf(RecallRoute.KEYWORD));
+                }
+                // 结构化/精确召回：引号短语、编号、URL、文件名等信号做短语级精确匹配
+                if (plan.uses(RecallRoute.STRUCTURED)) {
+                    List<String> exactTerms = new ArrayList<>(plan.phrases());
+                    exactTerms.addAll(plan.identifiers());
+                    List<RagDtos.SourceReference> structuredHits = searchStructuredCandidates(
+                            vectorIndex, exactTerms, resultRecallPoolSize, knowledgeBase, filter);
+                    if (!structuredHits.isEmpty()) {
+                        recallLists.add(structuredHits);
+                        fusionWeights.add(plan.weightOf(RecallRoute.STRUCTURED));
+                    }
+                }
+                // 记录各文档的最佳向量相似度，供无重排路径的相关性门控兜底
+                for (List<RagDtos.SourceReference> recallList : recallLists) {
+                    for (RagDtos.SourceReference ref : recallList) {
+                        if (ref.getDenseScore() != null) {
+                            resultBestDenseByDocument.merge(ref.getId(), ref.getDenseScore(), Math::max);
+                        }
+                    }
+                }
+                List<RagDtos.SourceReference> fused = fuseRrfCandidates(
+                        recallLists, fusionWeights, effectiveMaxChunksPerDocument);
+                resultCandidateCount += fused.size();
+                if (rerankModel != null && !fused.isEmpty()) {
+                    // 重排输入瘦身：按 RRF 顺序取前 N 条并用短文本（标题 + 摘要开头），
+                    // 避免 2000 字父块撑大 payload 拖慢重排；完整父块仅用于最终上下文组装
+                    List<RagDtos.SourceReference> rerankPool = fused.size() > RERANK_MAX_CANDIDATES
+                            ? new ArrayList<>(fused.subList(0, RERANK_MAX_CANDIDATES)) : fused;
+                    List<String> documents = rerankPool.stream()
+                            .map(candidate -> {
+                                String text = candidate.getTitle() + "\n" + candidate.getSnippet();
+                                return text.length() > RERANK_DOC_MAX_CHARS
+                                        ? text.substring(0, RERANK_DOC_MAX_CHARS) : text;
+                            })
+                            .toList();
+                    try {
+                        // 由重排 API 按 top_n = 返回数量返回最优的 topK 条；重排失败退化为 RRF 召回顺序
+                        List<RerankService.Result> ranked = rerankService.rerank(
+                                rerankModel, request.getQuestion(), documents, topK);
+                        for (RerankService.Result result : ranked) {
+                            RagDtos.SourceReference candidate = rerankPool.get(result.index());
+                            candidate.setScore(result.score());
+                            candidate.setRerankScore(result.score());
+                            resultSources.add(candidate);
+                        }
+                        // 仅在确实拿到重排分时标记，避免多知识库场景下用重排阈值过滤未重排路的结果
+                        resultReranked = resultReranked || !ranked.isEmpty();
+                    } catch (Exception e) {
+                        log.warn("重排失败，退化为 RRF 召回顺序: error={}", e.getMessage());
+                        resultSources.addAll(fused);
+                    }
+                } else {
+                    resultSources.addAll(fused);
+                }
+            } catch (Exception e) {
+                if (e instanceof IllegalStateException state) throw state;
+                throw new IllegalStateException("RAG 向量检索失败: " + e.getMessage(), e);
+            }
+        return new KnowledgeBaseSearchResult(resultSources, resultBestDenseByDocument,
+                resultCandidateCount, resultReranked, resultRecallPoolSize);
+    }
+
+    /** 知识库检索结果（合并前的本地累积） */
+    private record KnowledgeBaseSearchResult(List<RagDtos.SourceReference> sources,
+            Map<String, Double> bestDenseByDocument, int candidateCount, boolean reranked,
+            int recallPoolSize) {
+    }
+
+    private KnowledgeBaseSearchResult awaitKnowledgeBaseResult(CompletableFuture<KnowledgeBaseSearchResult> future) {
+        try {
+            return future.get();
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException runtimeException) throw runtimeException;
+            throw new IllegalStateException("RAG 向量检索失败: " + (cause == null ? "unknown" : cause.getMessage()), cause);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("RAG 向量检索被中断", e);
+        }
     }
 }
