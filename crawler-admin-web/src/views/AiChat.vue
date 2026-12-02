@@ -349,7 +349,7 @@
                   class="copy-message-button"
                   link
                   aria-label="复制回答"
-                  @click="copyMessage(message.text)"
+                  @click="copyMessage(stripSourceCitations(message.text, message.sources?.length ?? 0))"
                 >
                   <el-icon><DocumentCopy /></el-icon>
                 </el-button>
@@ -365,19 +365,6 @@
                 class="message-stats"
               >
                 <span>{{ formatDateTime(message.completedAt) }}</span>
-              </div>
-              <div
-                v-if="message.role === 'assistant' && message.status === 'SUCCESS' && message.retrieval"
-                class="message-stats retrieval-stats"
-                :title="retrievalTraceDetail(message.retrieval)"
-              >
-                <span>召回意图：{{ message.retrieval.intentLabel || message.retrieval.intent }}</span>
-                <span>通道：{{ formatRetrievalRoutes(message.retrieval.routes) }}</span>
-                <span v-if="message.retrieval.recallPoolSize">召回池 {{ message.retrieval.recallPoolSize }}</span>
-                <span v-if="(message.retrieval.droppedByThreshold ?? 0) > 0">
-                  相关性过滤 {{ message.retrieval.droppedByThreshold }} 条
-                </span>
-                <span v-if="message.retrieval.contextChunks">上下文 {{ message.retrieval.contextChunks }} 块</span>
               </div>
               <div v-if="message.status === 'FAILED'" class="failed-message-actions">
                 <span class="message-status-failed">回答失败</span>
@@ -1320,36 +1307,19 @@ const elapsedClock = ref(performance.now())
 let elapsedClockTimer: number | undefined
 const formatTokenRate = (content: string, durationMs: number) =>
   `约 ${(estimateTokens(content) * 1000 / durationMs).toFixed(1)} Token/秒`
-// 检索轨迹回显：短标签用于统计行，完整决策依据（含 RRF 权重、语义改写变体、预算）放悬停提示
-const RETRIEVAL_ROUTE_LABELS: Record<string, string> = {
-  vector: '向量',
-  semantic: '改写',
-  keyword: '关键词',
-  structured: '精确'
-}
-const formatRetrievalRoutes = (routes?: string[]) =>
-  !routes || routes.length === 0
-    ? '未检索'
-    : routes.map(route => RETRIEVAL_ROUTE_LABELS[route] || route).join('+')
-const retrievalTraceDetail = (trace: RetrievalTrace) => {
-  const lines = [trace.reason || '检索决策']
-  if (trace.weights && Object.keys(trace.weights).length > 0) {
-    lines.push(`RRF 权重：${Object.entries(trace.weights)
-      .map(([route, weight]) => `${RETRIEVAL_ROUTE_LABELS[route] || route} ${weight}`)
-      .join('，')}`)
-  }
-  if (trace.candidateCount !== undefined) {
-    lines.push(`候选 ${trace.candidateCount} 条 → 上下文 ${trace.contextChunks ?? 0} 块 / `
-      + `${trace.contextChars ?? 0} 字（预算 ${trace.contextCharBudget ?? '不限'}）`)
-  }
-  if (trace.relevanceThreshold !== undefined && trace.relevanceThreshold !== null) {
-    lines.push(`相关性阈值 ${trace.relevanceThreshold}`
-      + `${trace.reranked ? '（重排分）' : '（向量相似度）'}，过滤 ${trace.droppedByThreshold ?? 0} 条`)
-  }
-  if (trace.semanticQueries && trace.semanticQueries.length > 0) {
-    lines.push(`语义改写：${trace.semanticQueries.join(' / ')}`)
-  }
-  return lines.join('\n')
+// 复制回答时剔除正文中的引用标识：与渲染规则一致，仅 [n]（1≤n≤来源数）视为引用；
+// 围栏与行内代码段不参与，避免误删代码示例里的下标（如 arr[1]）
+const stripSourceCitations = (content: string, sourceCount: number) => {
+  if (!sourceCount) return content
+  return content
+    .split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)/g)
+    .map((segment, index) => index % 2 === 1
+      ? segment
+      : segment.replace(/\[(\d+)\]/g, (marker, digits: string) => {
+          const n = Number(digits)
+          return n >= 1 && n <= sourceCount ? '' : marker
+        }))
+    .join('')
 }
 const copyMessage = async (content: string, successMessage = '回答已复制') => {
   try {
@@ -2689,7 +2659,6 @@ onActivated(() => {
 }
 .message-text.is-error { color: var(--action-danger-ink); }
 .message-stats { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 7px; color: var(--ink-500); font-size: 10px; }
-.retrieval-stats { gap: 5px 10px; }
 .copy-message-button { height: auto; margin: 0; color: var(--ink-500); font-size: 10px; }
 .copy-message-button:hover { color: var(--teal-ink); }
 .failed-message-actions { display: flex; align-items: center; gap: 8px; }
