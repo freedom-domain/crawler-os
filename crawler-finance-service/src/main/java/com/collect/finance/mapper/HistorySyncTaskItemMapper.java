@@ -29,6 +29,19 @@ public interface HistorySyncTaskItemMapper extends BaseMapper<HistorySyncTaskIte
             """)
     int insertStockItems(@Param("taskId") long taskId);
 
+    /**
+     * 单个基金的完整历史行情同步：只把这一只基金写入任务标的，基金不在目录里时插入 0 行。
+     */
+    @Insert("""
+            INSERT INTO history_sync_task_item
+                (task_id, instrument_type, fund_type, code, name, status)
+            SELECT #{taskId}, 'FUND', fund_type, code, name, 'PENDING'
+            FROM fund_catalog
+            WHERE fund_type = #{fundType} AND code = #{code}
+            """)
+    int insertSingleFundItem(@Param("taskId") long taskId, @Param("fundType") String fundType,
+                             @Param("code") String code);
+
     @Select("""
             <script>
             SELECT * FROM history_sync_task_item

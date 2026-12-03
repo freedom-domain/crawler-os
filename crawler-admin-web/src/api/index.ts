@@ -459,6 +459,8 @@ export const fundCatalogDetail = (params: { fundType: 'ONSHORE' | 'OFFSHORE'; co
 export const fundCatalogProfileRefresh = (params: { fundType: 'ONSHORE' | 'OFFSHORE'; code: string }) =>
   request.post('/investment/fund-management/catalog/profile/refresh', null, { params })
 export const fundCatalogSync = () => request.post('/investment/fund-management/catalog/sync')
+export const fundHistorySyncSingle = (params: { fundType: 'ONSHORE' | 'OFFSHORE'; code: string }) =>
+  request.post('/investment/fund-management/history-sync', null, { params })
 export const stockCatalogPage = (params: {
   keyword?: string
   market?: '上海' | '深圳' | '北京'

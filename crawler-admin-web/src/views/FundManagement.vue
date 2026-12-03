@@ -92,6 +92,11 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="history" :icon="TrendCharts">历史行情</el-dropdown-item>
+                  <el-dropdown-item
+                    command="sync-history"
+                    :icon="DataLine"
+                    :disabled="busyKey === catalogRowKey(row)"
+                  >同步全部历史行情</el-dropdown-item>
                   <el-dropdown-item v-if="row.watched" command="watch-detail" :icon="Star">关注详情</el-dropdown-item>
                   <el-dropdown-item command="detail" :icon="View">详情</el-dropdown-item>
                 </el-dropdown-menu>
@@ -416,7 +421,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowDown, Delete, MoreFilled, Refresh, Search, Star, TrendCharts, View } from '@element-plus/icons-vue'
+import { ArrowDown, DataLine, Delete, MoreFilled, Refresh, Search, Star, TrendCharts, View } from '@element-plus/icons-vue'
 import { confirm } from '@/utils/confirm'
 import SyncManagementDialog from '@/components/SyncManagementDialog.vue'
 import InvestmentView from '@/views/Investment.vue'
@@ -427,6 +432,7 @@ import {
   fundHistory,
   fundHistoryCacheClear,
   fundHistoryRefresh,
+  fundHistorySyncSingle,
   fundManagementList,
   offExchangeFundHistory,
   fundRefreshScheduleGet,
@@ -788,9 +794,32 @@ const setCatalogWatchStatus = async (row: FundCatalogItem, watched: boolean) => 
   }
 }
 
+// 单只基金同步全部历史行情：与「同步全部历史行情」走同一套任务逻辑，只是只含这一只基金
+const syncFundHistory = async (row: FundCatalogItem) => {
+  const periodText = row.fundType === 'ONSHORE' ? '日/周/月线' : '历史净值'
+  if (!await confirm(
+    `将从 ${row.name || row.code} 成立日起同步完整${periodText}：会先补齐基金档案，数据已完整的会直接跳过；`
+    + '任务会记入同步记录，可取消、继续或重试，且同一时间只允许一个基金历史行情任务。确认开始？',
+    { title: '同步全部历史行情', confirmText: '开始同步' }
+  )) return
+
+  busyKey.value = catalogRowKey(row)
+  try {
+    await fundHistorySyncSingle({ fundType: row.fundType, code: row.code })
+    ElMessage.success(`${row.name || row.code} 的历史行情同步任务已创建`)
+    syncManagementDialog.value?.openRecords()
+  } catch (error) {
+    ElMessage.error(errorMessage(error))
+  } finally {
+    busyKey.value = ''
+  }
+}
+
 const handleCatalogCommand = (command: string, row: FundCatalogItem) => {
   if (command === 'history') {
     openFundPage(row)
+  } else if (command === 'sync-history') {
+    void syncFundHistory(row)
   } else if (command === 'watch-detail') {
     void openWatchDetail(row)
   } else if (command === 'detail') {

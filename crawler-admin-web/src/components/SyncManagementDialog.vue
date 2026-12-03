@@ -39,7 +39,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { DataLine, List, Refresh, Setting } from '@element-plus/icons-vue'
 import HistorySyncTaskPanel from '@/components/HistorySyncTaskPanel.vue'
@@ -106,7 +106,15 @@ const openLatestRecords = async () => {
   }
 }
 
-defineExpose({ open })
+// 打开弹窗并直接切到同步记录：单只基金的同步任务创建后用它看进度
+const openRecords = () => {
+  visible.value = true
+  nextTick(() => {
+    void openLatestRecords()
+  })
+}
+
+defineExpose({ open, openRecords })
 </script>
 
 <style scoped>

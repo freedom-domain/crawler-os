@@ -240,6 +240,13 @@ public class PaperInvestmentController {
         return R.ok(historySyncTaskService.start(instrumentType));
     }
 
+    /** 单只基金的完整历史行情同步，逻辑与全量同步一致，只是任务只包含这一只基金 */
+    @PostMapping("/fund-management/history-sync")
+    public R<HistorySyncTaskResponse> startFundHistorySync(@RequestParam String fundType,
+                                                           @RequestParam String code) {
+        return R.ok(historySyncTaskService.startFund(fundType, code));
+    }
+
     @GetMapping("/history-sync/latest")
     public R<HistorySyncTaskResponse> latestHistorySync(@RequestParam String instrumentType,
                                                        @RequestParam(required = false) String status,

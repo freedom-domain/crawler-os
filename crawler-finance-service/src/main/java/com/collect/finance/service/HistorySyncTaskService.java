@@ -6,6 +6,8 @@ import com.collect.finance.dto.HistorySyncTaskItemResponse;
 import com.collect.finance.dto.HistorySyncTaskResponse;
 import com.collect.finance.entity.HistorySyncTask;
 import com.collect.finance.entity.HistorySyncTaskItem;
+import com.collect.finance.entity.FundCatalog;
+import com.collect.finance.mapper.FundCatalogMapper;
 import com.collect.finance.mapper.HistorySyncTaskItemMapper;
 import com.collect.finance.mapper.HistorySyncTaskMapper;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -17,25 +19,30 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Function;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 
 @Service
 public class HistorySyncTaskService {
 
     private static final Set<String> INSTRUMENT_TYPES = Set.of("FUND", "STOCK");
+    private static final Set<String> FUND_TYPES = Set.of("ONSHORE", "OFFSHORE");
     private static final Set<String> ACTIVE_STATUSES = Set.of("PENDING", "RUNNING", "CANCELLING");
     /** 标的（条目）状态，用于同步记录里的状态筛选；任务级状态不在此列 */
     private static final Set<String> ITEM_STATUSES = Set.of("PENDING", "RUNNING", "SUCCESS", "FAILED", "CANCELLED");
 
     private final HistorySyncTaskMapper taskMapper;
     private final HistorySyncTaskItemMapper itemMapper;
+    private final FundCatalogMapper fundCatalogMapper;
     private final HistorySyncTaskRunner runner;
 
     public HistorySyncTaskService(HistorySyncTaskMapper taskMapper,
                                   HistorySyncTaskItemMapper itemMapper,
+                                  FundCatalogMapper fundCatalogMapper,
                                   HistorySyncTaskRunner runner) {
         this.taskMapper = taskMapper;
         this.itemMapper = itemMapper;
+        this.fundCatalogMapper = fundCatalogMapper;
         this.runner = runner;
     }
 
@@ -44,13 +51,36 @@ public class HistorySyncTaskService {
         if (!INSTRUMENT_TYPES.contains(instrumentType)) {
             throw new BizException("同步类型仅支持 FUND 或 STOCK");
         }
-        long activeCount = taskMapper.selectCount(new LambdaQueryWrapper<HistorySyncTask>()
-                .eq(HistorySyncTask::getInstrumentType, instrumentType)
-                .in(HistorySyncTask::getStatus, ACTIVE_STATUSES));
-        if (activeCount > 0) {
-            throw new BizException("该类型已有历史行情同步任务正在执行");
-        }
+        ensureNoActiveTask(instrumentType);
+        return launchTask(instrumentType, "FUND".equals(instrumentType)
+                ? taskId -> itemMapper.insertFundItems(taskId)
+                : taskId -> itemMapper.insertStockItems(taskId));
+    }
 
+    /**
+     * 单个基金的完整历史行情同步：走与全量同步完全相同的任务与执行逻辑
+     * （先补档案、按配置跨度分段、已覆盖则跳过、可取消/继续/重试），只是任务只包含这一只基金。
+     */
+    public synchronized HistorySyncTaskResponse startFund(String rawFundType, String rawCode) {
+        String fundType = rawFundType == null ? "" : rawFundType.trim().toUpperCase(Locale.ROOT);
+        if (!FUND_TYPES.contains(fundType)) {
+            throw new BizException("基金类型仅支持 ONSHORE 或 OFFSHORE");
+        }
+        String code = rawCode == null ? "" : rawCode.trim();
+        if (code.isEmpty()) {
+            throw new BizException("请填写基金代码");
+        }
+        if (fundCatalogMapper.selectCount(new LambdaQueryWrapper<FundCatalog>()
+                .eq(FundCatalog::getFundType, fundType)
+                .eq(FundCatalog::getCode, code)) == 0) {
+            throw new BizException("基金目录中没有该基金，请先同步基金目录");
+        }
+        ensureNoActiveTask("FUND");
+        return launchTask("FUND", taskId -> itemMapper.insertSingleFundItem(taskId, fundType, code));
+    }
+
+    /** 建任务 → 按范围写入标的 → 提交异步执行；全量与单标的共用同一条流程 */
+    private HistorySyncTaskResponse launchTask(String instrumentType, Function<Long, Integer> itemInserter) {
         HistorySyncTask task = new HistorySyncTask();
         task.setInstrumentType(instrumentType);
         task.setStatus("PENDING");
@@ -61,9 +91,7 @@ public class HistorySyncTaskService {
         task.setCreatedAt(LocalDateTime.now());
         taskMapper.insert(task);
 
-        int total = "FUND".equals(instrumentType)
-                ? itemMapper.insertFundItems(task.getId())
-                : itemMapper.insertStockItems(task.getId());
+        int total = itemInserter.apply(task.getId());
         task.setTotalCount(total);
         if (total == 0) {
             task.setStatus("COMPLETED");
@@ -79,6 +107,16 @@ public class HistorySyncTaskService {
             }
         }
         return get(task.getId(), null, null, 1, 10);
+    }
+
+    /** 同一类型同时只允许一个历史行情同步任务，避免叠加请求压垮行情接口 */
+    private void ensureNoActiveTask(String instrumentType) {
+        long activeCount = taskMapper.selectCount(new LambdaQueryWrapper<HistorySyncTask>()
+                .eq(HistorySyncTask::getInstrumentType, instrumentType)
+                .in(HistorySyncTask::getStatus, ACTIVE_STATUSES));
+        if (activeCount > 0) {
+            throw new BizException("该类型已有历史行情同步任务正在执行");
+        }
     }
 
     public HistorySyncTaskResponse get(long id, String rawStatus, String rawKeyword, int rawPage, int rawPageSize) {
@@ -141,12 +179,7 @@ public class HistorySyncTaskService {
         if (ACTIVE_STATUSES.contains(task.getStatus())) {
             throw new BizException("历史行情同步任务正在执行，无需" + (scope == RestartScope.ALL_UNSUCCESSFUL ? "重试" : "继续"));
         }
-        long activeCount = taskMapper.selectCount(new LambdaQueryWrapper<HistorySyncTask>()
-                .eq(HistorySyncTask::getInstrumentType, task.getInstrumentType())
-                .in(HistorySyncTask::getStatus, ACTIVE_STATUSES));
-        if (activeCount > 0) {
-            throw new BizException("该类型已有历史行情同步任务正在执行");
-        }
+        ensureNoActiveTask(task.getInstrumentType());
         if (scope == RestartScope.ALL_UNSUCCESSFUL) {
             itemMapper.resetUnsuccessfulItems(id);
             if (taskMapper.requestRetry(id) != 1) {
