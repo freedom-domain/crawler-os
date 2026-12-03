@@ -489,6 +489,8 @@ export const historySyncTaskGet = (id: number, page = 1, pageSize = 10) =>
   request.get(`/investment/history-sync/${id}`, { params: { page, pageSize } })
 export const historySyncTaskCancel = (id: number, page = 1, pageSize = 10) =>
   request.put(`/investment/history-sync/${id}/cancel`, null, { params: { page, pageSize } })
+export const historySyncTaskResume = (id: number, page = 1, pageSize = 10) =>
+  request.put(`/investment/history-sync/${id}/resume`, null, { params: { page, pageSize } })
 export const historySyncConcurrencyGet = () => request.get('/investment/history-sync/concurrency')
 export const historySyncConcurrencyUpdate = (
   concurrency: number,

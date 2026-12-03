@@ -23,6 +23,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 public class HistorySyncTaskService {
 
     private static final Set<String> INSTRUMENT_TYPES = Set.of("FUND", "STOCK");
+    private static final Set<String> ACTIVE_STATUSES = Set.of("PENDING", "RUNNING", "CANCELLING");
 
     private final HistorySyncTaskMapper taskMapper;
     private final HistorySyncTaskItemMapper itemMapper;
@@ -43,7 +44,7 @@ public class HistorySyncTaskService {
         }
         long activeCount = taskMapper.selectCount(new LambdaQueryWrapper<HistorySyncTask>()
                 .eq(HistorySyncTask::getInstrumentType, instrumentType)
-                .in(HistorySyncTask::getStatus, "PENDING", "RUNNING", "CANCELLING"));
+                .in(HistorySyncTask::getStatus, ACTIVE_STATUSES));
         if (activeCount > 0) {
             throw new BizException("该类型已有历史行情同步任务正在执行");
         }
@@ -107,6 +108,38 @@ public class HistorySyncTaskService {
         throw new BizException("历史行情同步任务已结束，无法取消");
     }
 
+    /**
+     * 继续已结束的同步任务：失败与已取消的标的重新排队，已成功的标的保持不变。
+     * 每个标的的同步本身带覆盖判定（数据已齐全会直接跳过），因此续跑只补真正缺的数据。
+     */
+    public synchronized HistorySyncTaskResponse resume(long id, int rawPage, int rawPageSize) {
+        HistorySyncTask task = taskMapper.selectById(id);
+        if (task == null) {
+            throw new BizException("历史行情同步任务不存在");
+        }
+        if (ACTIVE_STATUSES.contains(task.getStatus())) {
+            throw new BizException("历史行情同步任务正在执行，无需继续");
+        }
+        long activeCount = taskMapper.selectCount(new LambdaQueryWrapper<HistorySyncTask>()
+                .eq(HistorySyncTask::getInstrumentType, task.getInstrumentType())
+                .in(HistorySyncTask::getStatus, ACTIVE_STATUSES));
+        if (activeCount > 0) {
+            throw new BizException("该类型已有历史行情同步任务正在执行");
+        }
+        // 先把待补的标的恢复为待处理，再条件更新任务状态：
+        // 两条语句都带状态条件，重复点击只有一个能启动
+        itemMapper.resetInterruptedItems(id);
+        if (taskMapper.requestResume(id) != 1) {
+            throw new BizException("该任务没有需要同步的标的，请重新发起同步");
+        }
+        try {
+            runner.executeAsync(id);
+        } catch (RejectedExecutionException exception) {
+            failUnsubmittedResumedTask(id, "同步任务队列已满，请稍后重试");
+        }
+        return get(id, rawPage, rawPageSize);
+    }
+
     public HistorySyncTaskResponse latest(String rawInstrumentType, int rawPage, int rawPageSize) {
         String instrumentType = rawInstrumentType == null ? "" : rawInstrumentType.trim().toUpperCase(Locale.ROOT);
         if (!INSTRUMENT_TYPES.contains(instrumentType)) {
@@ -142,10 +175,32 @@ public class HistorySyncTaskService {
         task.setStatus("FAILED");
     }
 
+    /**
+     * 继续同步时任务已有一部分成功条目，只把重新排队的标的标记为失败，不覆盖已完成的部分。
+     */
+    private void failUnsubmittedResumedTask(long taskId, String message) {
+        itemMapper.update(null, new LambdaUpdateWrapper<HistorySyncTaskItem>()
+                .eq(HistorySyncTaskItem::getTaskId, taskId)
+                .eq(HistorySyncTaskItem::getStatus, "PENDING")
+                .set(HistorySyncTaskItem::getStatus, "FAILED")
+                .set(HistorySyncTaskItem::getMessage, message)
+                .set(HistorySyncTaskItem::getFinishedAt, LocalDateTime.now()));
+        HistorySyncTask task = taskMapper.selectById(taskId);
+        if (task == null) {
+            return;
+        }
+        task.setStatus("FAILED");
+        task.setFinishedCount(task.getTotalCount());
+        task.setFailedCount(task.getTotalCount() - task.getSuccessCount());
+        task.setMessage(message);
+        task.setCompletedAt(LocalDateTime.now());
+        taskMapper.updateById(task);
+    }
+
     @EventListener(ApplicationReadyEvent.class)
     public void recoverInterruptedTasks() {
         List<HistorySyncTask> activeTasks = taskMapper.selectList(new LambdaQueryWrapper<HistorySyncTask>()
-                .in(HistorySyncTask::getStatus, "PENDING", "RUNNING", "CANCELLING"));
+                .in(HistorySyncTask::getStatus, ACTIVE_STATUSES));
         for (HistorySyncTask task : activeTasks) {
             if ("CANCELLING".equals(task.getStatus())) {
                 itemMapper.cancelPendingItems(task.getId());

@@ -178,6 +178,13 @@
           :disabled="task.status === 'CANCELLING'"
           @click="cancelTask"
         >{{ task.status === 'CANCELLING' ? '正在取消' : '取消任务' }}</el-button>
+        <el-button
+          v-if="resumable"
+          type="primary"
+          plain
+          :loading="resuming"
+          @click="resumeTask"
+        >继续同步</el-button>
         <el-button @click="dialogVisible = false">关闭</el-button>
       </template>
     </el-dialog>
@@ -194,6 +201,7 @@ import {
   historySyncTaskCancel,
   historySyncTaskGet,
   historySyncTaskLatest,
+  historySyncTaskResume,
   historySyncTaskStart
 } from '@/api'
 
@@ -282,6 +290,10 @@ const taskStatusType = (status: string) => ({
   CANCELLED: 'info'
 }[status] || 'info')
 const isActive = (status?: string) => status === 'PENDING' || status === 'RUNNING' || status === 'CANCELLING'
+// 已结束的任务里还有失败或已取消的标的时，可以在原任务上继续
+const resumable = computed(() => !!task.value
+  && !isActive(task.value.status)
+  && task.value.failedCount + task.value.cancelledCount > 0)
 
 const loadConcurrency = async () => {
   concurrencyLoading.value = true
@@ -444,6 +456,29 @@ const cancelTask = async () => {
     ElMessage.error(error instanceof Error ? error.message : '取消历史行情同步任务失败')
   } finally {
     cancelling.value = false
+  }
+}
+
+const resuming = ref(false)
+const resumeTask = async () => {
+  if (!task.value || !resumable.value) return
+  const pendingCount = task.value.failedCount + task.value.cancelledCount
+  if (!await confirm(
+    `将在原任务上重新同步 ${pendingCount} 个失败或已取消的标的；已成功的标的不会重复请求，数据已完整的会直接跳过。确认继续？`,
+    { title: '继续历史行情同步', confirmText: '继续同步' }
+  )) return
+
+  resuming.value = true
+  try {
+    const response: any = await historySyncTaskResume(task.value.id, itemPage.value, itemPageSize.value)
+    task.value = responseData(response)
+    ElMessage.success('同步任务已继续')
+    if (task.value && isActive(task.value.status)) beginPolling(task.value.id)
+    else stopPolling()
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '继续历史行情同步任务失败')
+  } finally {
+    resuming.value = false
   }
 }
 
