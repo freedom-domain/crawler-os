@@ -2,6 +2,7 @@ package com.collect.finance.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.collect.common.exception.BizException;
+import com.collect.finance.dto.HistorySyncBatchRequest;
 import com.collect.finance.dto.HistorySyncTaskItemResponse;
 import com.collect.finance.dto.HistorySyncTaskResponse;
 import com.collect.finance.entity.HistorySyncTask;
@@ -15,6 +16,8 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -47,12 +50,9 @@ public class HistorySyncTaskService {
     }
 
     public synchronized HistorySyncTaskResponse start(String rawInstrumentType) {
-        String instrumentType = rawInstrumentType == null ? "" : rawInstrumentType.trim().toUpperCase(Locale.ROOT);
-        if (!INSTRUMENT_TYPES.contains(instrumentType)) {
-            throw new BizException("同步类型仅支持 FUND 或 STOCK");
-        }
+        String instrumentType = normalizeInstrumentType(rawInstrumentType);
         ensureNoActiveTask(instrumentType);
-        return launchTask(instrumentType, "FUND".equals(instrumentType)
+        return launchTask(instrumentType, null, "FUND".equals(instrumentType)
                 ? taskId -> itemMapper.insertFundItems(taskId)
                 : taskId -> itemMapper.insertStockItems(taskId));
     }
@@ -76,11 +76,81 @@ public class HistorySyncTaskService {
             throw new BizException("基金目录中没有该基金，请先同步基金目录");
         }
         ensureNoActiveTask("FUND");
-        return launchTask("FUND", taskId -> itemMapper.insertSingleFundItem(taskId, fundType, code));
+        return launchTask("FUND", null, taskId -> itemMapper.insertSingleFundItem(taskId, fundType, code));
     }
 
-    /** 建任务 → 按范围写入标的 → 提交异步执行；全量与单标的共用同一条流程 */
-    private HistorySyncTaskResponse launchTask(String instrumentType, Function<Long, Integer> itemInserter) {
+    /**
+     * 批量历史行情同步：标的来自目录查询结果里勾选的行（基金带 fundType，股票只带 code）。
+     * 与全量同步共用同一套任务与执行逻辑，只是写入任务的标的限定为请求里的这批；
+     * 请求中不在目录里的标的会被跳过，全部都不在时直接报错，不落空任务。
+     */
+    public synchronized HistorySyncTaskResponse startBatch(HistorySyncBatchRequest request) {
+        String instrumentType = normalizeInstrumentType(request.getInstrumentType());
+        List<HistorySyncBatchRequest.Item> items = normalizeBatchItems(instrumentType, request.getItems());
+        if (items.isEmpty()) {
+            throw new BizException("请至少选择一个标的");
+        }
+        if (items.size() > HistorySyncBatchRequest.MAX_ITEMS) {
+            throw new BizException("单次批量同步最多 " + HistorySyncBatchRequest.MAX_ITEMS + " 个标的，请缩小范围");
+        }
+        boolean fund = "FUND".equals(instrumentType);
+        long matched = fund ? itemMapper.countBatchFundItems(items) : itemMapper.countBatchStockItems(items);
+        if (matched == 0) {
+            throw new BizException("所选标的均不在" + (fund ? "基金" : "股票") + "目录中，请先同步目录");
+        }
+        ensureNoActiveTask(instrumentType);
+        String scopeMessage = matched == items.size()
+                ? "批量同步：所选 " + items.size() + " 个标的"
+                : "批量同步：所选 " + items.size() + " 个标的，目录中匹配 " + matched
+                        + " 个（其余不在目录中，已跳过）";
+        return launchTask(instrumentType, scopeMessage, fund
+                ? taskId -> itemMapper.insertBatchFundItems(taskId, items)
+                : taskId -> itemMapper.insertBatchStockItems(taskId, items));
+    }
+
+    /** 批量标的：去重、去掉空代码，基金必须带 ONSHORE/OFFSHORE；股票忽略 fundType */
+    private List<HistorySyncBatchRequest.Item> normalizeBatchItems(String instrumentType,
+                                                                   List<HistorySyncBatchRequest.Item> rawItems) {
+        List<HistorySyncBatchRequest.Item> items = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (HistorySyncBatchRequest.Item raw : rawItems) {
+            if (raw == null) {
+                continue;
+            }
+            String code = raw.getCode() == null ? "" : raw.getCode().trim();
+            if (code.isEmpty()) {
+                continue;
+            }
+            String fundType = "";
+            if ("FUND".equals(instrumentType)) {
+                fundType = raw.getFundType() == null ? "" : raw.getFundType().trim().toUpperCase(Locale.ROOT);
+                if (!FUND_TYPES.contains(fundType)) {
+                    throw new BizException("基金类型仅支持 ONSHORE 或 OFFSHORE");
+                }
+            }
+            if (!seen.add(fundType + ":" + code)) {
+                continue;
+            }
+            HistorySyncBatchRequest.Item item = new HistorySyncBatchRequest.Item();
+            item.setFundType(fundType.isEmpty() ? null : fundType);
+            item.setCode(code);
+            items.add(item);
+        }
+        return items;
+    }
+
+    /** 同步类型规范化：与全量、批量、查询入口共用同一份校验 */
+    private String normalizeInstrumentType(String rawInstrumentType) {
+        String instrumentType = rawInstrumentType == null ? "" : rawInstrumentType.trim().toUpperCase(Locale.ROOT);
+        if (!INSTRUMENT_TYPES.contains(instrumentType)) {
+            throw new BizException("同步类型仅支持 FUND 或 STOCK");
+        }
+        return instrumentType;
+    }
+
+    /** 建任务 → 按范围写入标的 → 提交异步执行；全量、单标的与批量共用同一条流程 */
+    private HistorySyncTaskResponse launchTask(String instrumentType, String scopeMessage,
+                                               Function<Long, Integer> itemInserter) {
         HistorySyncTask task = new HistorySyncTask();
         task.setInstrumentType(instrumentType);
         task.setStatus("PENDING");
@@ -96,6 +166,9 @@ public class HistorySyncTaskService {
         if (total == 0) {
             task.setStatus("COMPLETED");
             task.setCompletedAt(LocalDateTime.now());
+        }
+        if (scopeMessage != null) {
+            task.setMessage(scopeMessage);
         }
         taskMapper.updateById(task);
 
@@ -230,10 +303,7 @@ public class HistorySyncTaskService {
 
     public HistorySyncTaskResponse latest(String rawInstrumentType, String rawStatus, String rawKeyword,
                                           int rawPage, int rawPageSize) {
-        String instrumentType = rawInstrumentType == null ? "" : rawInstrumentType.trim().toUpperCase(Locale.ROOT);
-        if (!INSTRUMENT_TYPES.contains(instrumentType)) {
-            throw new BizException("同步类型仅支持 FUND 或 STOCK");
-        }
+        String instrumentType = normalizeInstrumentType(rawInstrumentType);
         HistorySyncTask task = taskMapper.selectOne(new LambdaQueryWrapper<HistorySyncTask>()
                 .eq(HistorySyncTask::getInstrumentType, instrumentType)
                 .orderByDesc(HistorySyncTask::getId)

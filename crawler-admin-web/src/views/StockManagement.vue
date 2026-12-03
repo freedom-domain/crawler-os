@@ -55,15 +55,38 @@
           <el-button type="primary" :icon="Search" :loading="loading" @click="searchCatalog">查询</el-button>
           <el-button :icon="Refresh" :disabled="loading" @click="resetFilters">重置</el-button>
         </el-form-item>
+        <el-form-item>
+          <el-button
+            type="primary"
+            plain
+            :icon="DataLine"
+            :loading="batchSyncing"
+            :disabled="loading || selectedStocks.length === 0"
+            @click="batchSyncSelectedHistory"
+          >批量同步全部历史行情{{ selectedStocks.length ? `（${selectedStocks.length}）` : '' }}</el-button>
+        </el-form-item>
       </el-form>
 
       <div class="catalog-summary">
         <span>股票目录 · 共 {{ total.toLocaleString() }} 只</span>
+        <span v-if="selectedStocks.length">
+          已勾选 {{ selectedStocks.length }} 只（跨页保留，换查询条件会清空）
+        </span>
         <span v-if="lastSyncedAt">最近同步：{{ formatDateTime(lastSyncedAt) }}</span>
         <span v-else>尚未同步，请先同步股票信息</span>
       </div>
       <div class="table-scroll-wrapper">
-      <el-table :data="stocks" v-loading="loading" stripe resizable border>
+      <el-table
+        ref="stockTable"
+        :data="stocks"
+        v-loading="loading"
+        stripe
+        resizable
+        border
+        row-key="code"
+        @selection-change="selectedStocks = $event"
+      >
+        <el-table-column type="selection" width="46" reserve-selection resizable />
         <el-table-column prop="code" label="股票代码" width="115" resizable />
         <el-table-column prop="name" label="股票名称" min-width="190" show-overflow-tooltip resizable />
         <el-table-column prop="market" label="市场" width="95" resizable />
@@ -329,7 +352,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowDown, Coin, MoreFilled, Refresh, Search, Star, TrendCharts, View } from '@element-plus/icons-vue'
+import { ArrowDown, Coin, DataLine, MoreFilled, Refresh, Search, Star, TrendCharts, View } from '@element-plus/icons-vue'
 import { confirm } from '@/utils/confirm'
 import SyncManagementDialog from '@/components/SyncManagementDialog.vue'
 import StockMarketPanel from '@/components/StockMarketPanel.vue'
@@ -344,7 +367,8 @@ import {
   stockWatchlistRemove,
   stockHistory,
   stockRefreshScheduleGet,
-  stockRefreshScheduleUpdate
+  stockRefreshScheduleUpdate,
+  historySyncTaskStartBatch
 } from '@/api'
 
 interface StockItem {
@@ -399,6 +423,9 @@ const page = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
 const loading = ref(false)
+const stockTable = ref()
+const selectedStocks = ref<StockItem[]>([])
+const batchSyncing = ref(false)
 const lastSyncedAt = ref('')
 const investmentOverviewVisible = ref(false)
 const detailVisible = ref(false)
@@ -650,6 +677,7 @@ const refreshWatchedStock = async (stock: StockWatchlistRow) => {
 
 const searchCatalog = () => {
   page.value = 1
+  clearStockSelection()
   void loadCatalog()
 }
 
@@ -658,6 +686,38 @@ const resetFilters = () => {
   market.value = ''
   watched.value = undefined
   searchCatalog()
+}
+
+// 勾选跨页保留，但换查询条件相当于换一批结果，所以由这里统一清空
+const clearStockSelection = () => {
+  selectedStocks.value = []
+  stockTable.value?.clearSelection()
+}
+
+// 批量同步当前查询结果里勾选的股票：与全量目录共用同一套任务与执行逻辑
+const batchSyncSelectedHistory = async () => {
+  const rows = selectedStocks.value
+  if (!rows.length) return
+  if (!await confirm(
+    `将为当前查询结果中勾选的 ${rows.length} 只股票创建完整历史行情同步任务：从档案中的成立日期起（取不到时回退到最早起点）`
+    + '按配置跨度分段同步日线，数据已完整的会直接跳过，任务可取消、继续或重试，且同一时间只允许一个股票历史行情任务。确认开始？',
+    { title: '批量同步全部历史行情', confirmText: '开始同步' }
+  )) return
+
+  batchSyncing.value = true
+  try {
+    await historySyncTaskStartBatch({
+      instrumentType: 'STOCK',
+      items: rows.map(stock => ({ code: stock.code }))
+    })
+    ElMessage.success(`股票批量历史行情同步任务已创建（${rows.length} 只）`)
+    clearStockSelection()
+    syncManagementDialog.value?.openRecords()
+  } catch (error) {
+    ElMessage.error(errorMessage(error))
+  } finally {
+    batchSyncing.value = false
+  }
 }
 
 const openDetail = async (stock: StockItem) => {

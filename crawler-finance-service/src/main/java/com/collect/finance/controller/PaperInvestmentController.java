@@ -14,6 +14,7 @@ import com.collect.finance.dto.FundHistoryResponse;
 import com.collect.finance.dto.FundManagementItem;
 import com.collect.finance.dto.FundRefreshSchedule;
 import com.collect.finance.dto.FundWatchlistRequest;
+import com.collect.finance.dto.HistorySyncBatchRequest;
 import com.collect.finance.dto.HistorySyncConcurrencyResponse;
 import com.collect.finance.dto.HistorySyncTaskResponse;
 import com.collect.finance.dto.OffExchangeFundDcaRequest;
@@ -238,6 +239,12 @@ public class PaperInvestmentController {
     @PostMapping("/history-sync")
     public R<HistorySyncTaskResponse> startHistorySync(@RequestParam String instrumentType) {
         return R.ok(historySyncTaskService.start(instrumentType));
+    }
+
+    /** 批量历史行情同步：标的来自目录查询结果里勾选的行 */
+    @PostMapping("/history-sync/batch")
+    public R<HistorySyncTaskResponse> startHistorySyncBatch(@Valid @RequestBody HistorySyncBatchRequest request) {
+        return R.ok(historySyncTaskService.startBatch(request));
     }
 
     /** 单只基金的完整历史行情同步，逻辑与全量同步一致，只是任务只包含这一只基金 */

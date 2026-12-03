@@ -1,6 +1,7 @@
 package com.collect.finance.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.collect.finance.dto.HistorySyncBatchRequest;
 import com.collect.finance.entity.HistorySyncTaskItem;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -41,6 +42,63 @@ public interface HistorySyncTaskItemMapper extends BaseMapper<HistorySyncTaskIte
             """)
     int insertSingleFundItem(@Param("taskId") long taskId, @Param("fundType") String fundType,
                              @Param("code") String code);
+
+    /**
+     * 批量同步：只把目录中真实存在的标的写入任务，请求里不在目录中的标的自然跳过；
+     * 请求中的重复代码也只会写入一次（同一目录行最多匹配一行）。
+     */
+    @Insert("""
+            <script>
+            INSERT INTO history_sync_task_item
+                (task_id, instrument_type, fund_type, code, name, status)
+            SELECT #{taskId}, 'FUND', f.fund_type, f.code, f.name, 'PENDING'
+            FROM fund_catalog f
+            WHERE (f.fund_type, f.code) IN
+            <foreach collection="items" item="item" open="(" separator="," close=")">
+                (#{item.fundType}, #{item.code})
+            </foreach>
+            </script>
+            """)
+    int insertBatchFundItems(@Param("taskId") long taskId,
+                             @Param("items") List<HistorySyncBatchRequest.Item> items);
+
+    @Insert("""
+            <script>
+            INSERT INTO history_sync_task_item
+                (task_id, instrument_type, code, name, status)
+            SELECT #{taskId}, 'STOCK', s.code, s.name, 'PENDING'
+            FROM stock_catalog s
+            WHERE s.code IN
+            <foreach collection="items" item="item" open="(" separator="," close=")">
+                #{item.code}
+            </foreach>
+            </script>
+            """)
+    int insertBatchStockItems(@Param("taskId") long taskId,
+                              @Param("items") List<HistorySyncBatchRequest.Item> items);
+
+    /** 批量写入前先统计目录里能匹配到的标的，全部匹配不到时不落空任务 */
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM fund_catalog f
+            WHERE (f.fund_type, f.code) IN
+            <foreach collection="items" item="item" open="(" separator="," close=")">
+                (#{item.fundType}, #{item.code})
+            </foreach>
+            </script>
+            """)
+    long countBatchFundItems(@Param("items") List<HistorySyncBatchRequest.Item> items);
+
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM stock_catalog s
+            WHERE s.code IN
+            <foreach collection="items" item="item" open="(" separator="," close=")">
+                #{item.code}
+            </foreach>
+            </script>
+            """)
+    long countBatchStockItems(@Param("items") List<HistorySyncBatchRequest.Item> items);
 
     @Select("""
             <script>

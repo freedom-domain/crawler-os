@@ -53,15 +53,38 @@
           <el-button type="primary" :icon="Search" :loading="loading" @click="searchCatalog">查询</el-button>
           <el-button :icon="Refresh" :disabled="loading" @click="resetFilters">重置</el-button>
         </el-form-item>
+        <el-form-item>
+          <el-button
+            type="primary"
+            plain
+            :icon="DataLine"
+            :loading="batchSyncing"
+            :disabled="loading || selectedFunds.length === 0"
+            @click="batchSyncSelectedHistory"
+          >批量同步全部历史行情{{ selectedFunds.length ? `（${selectedFunds.length}）` : '' }}</el-button>
+        </el-form-item>
       </el-form>
 
       <div class="catalog-summary">
         <span>基金目录 · 共 {{ total.toLocaleString() }} 只</span>
+        <span v-if="selectedFunds.length">
+          已勾选 {{ selectedFunds.length }} 只（跨页保留，换查询条件会清空）
+        </span>
         <span v-if="lastSyncedAt">最近同步：{{ formatDateTime(lastSyncedAt) }}</span>
         <span v-else>尚未同步，请先同步基金目录</span>
       </div>
       <div class="table-scroll-wrapper">
-      <el-table :data="catalog" v-loading="loading" stripe resizable border>
+      <el-table
+        ref="catalogTable"
+        :data="catalog"
+        v-loading="loading"
+        stripe
+        resizable
+        border
+        :row-key="catalogRowKey"
+        @selection-change="selectedFunds = $event"
+      >
+        <el-table-column type="selection" width="46" reserve-selection resizable />
         <el-table-column label="类型" width="105" resizable>
           <template #default="{ row }">
             <el-tag :type="row.fundType === 'ONSHORE' ? 'primary' : 'warning'">
@@ -433,6 +456,7 @@ import {
   fundHistoryCacheClear,
   fundHistoryRefresh,
   fundHistorySyncSingle,
+  historySyncTaskStartBatch,
   fundManagementList,
   offExchangeFundHistory,
   fundRefreshScheduleGet,
@@ -545,6 +569,9 @@ const watchDetailLoading = ref(false)
 const watchDetailRefreshing = ref(false)
 const watchDetailTab = ref('cache')
 const busyKey = ref('')
+const catalogTable = ref()
+const selectedFunds = ref<FundCatalogItem[]>([])
+const batchSyncing = ref(false)
 const detail = ref<FundCatalogItem | null>(null)
 const watchDetail = ref<FundCatalogItem | null>(null)
 const hasWatchedFunds = computed(() => watchedFunds.value.some(row => row.watched))
@@ -628,6 +655,7 @@ const loadCatalog = async () => {
 
 const searchCatalog = () => {
   page.value = 1
+  clearFundSelection()
   void loadCatalog()
 }
 
@@ -642,6 +670,12 @@ const resetWatchlistFilters = () => {
   watchlistKeyword.value = ''
   watchlistFundType.value = ''
   watchlistPage.value = 1
+}
+
+// 勾选跨页保留，但换查询条件相当于换一批结果，所以由这里统一清空
+const clearFundSelection = () => {
+  selectedFunds.value = []
+  catalogTable.value?.clearSelection()
 }
 
 const loadWatchlist = async () => {
@@ -812,6 +846,32 @@ const syncFundHistory = async (row: FundCatalogItem) => {
     ElMessage.error(errorMessage(error))
   } finally {
     busyKey.value = ''
+  }
+}
+
+// 批量同步当前查询结果里勾选的基金：与单只基金、全量目录共用同一套任务与执行逻辑
+const batchSyncSelectedHistory = async () => {
+  const rows = selectedFunds.value
+  if (!rows.length) return
+  if (!await confirm(
+    `将为当前查询结果中勾选的 ${rows.length} 只基金创建完整历史行情同步任务：从成立日起按配置跨度分段同步，`
+    + '数据已完整的会直接跳过，任务可取消、继续或重试，且同一时间只允许一个基金历史行情任务。确认开始？',
+    { title: '批量同步全部历史行情', confirmText: '开始同步' }
+  )) return
+
+  batchSyncing.value = true
+  try {
+    await historySyncTaskStartBatch({
+      instrumentType: 'FUND',
+      items: rows.map(row => ({ fundType: row.fundType, code: row.code }))
+    })
+    ElMessage.success(`基金批量历史行情同步任务已创建（${rows.length} 只）`)
+    clearFundSelection()
+    syncManagementDialog.value?.openRecords()
+  } catch (error) {
+    ElMessage.error(errorMessage(error))
+  } finally {
+    batchSyncing.value = false
   }
 }
 

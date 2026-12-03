@@ -485,6 +485,10 @@ export const stockRefreshScheduleUpdate = (frequency: 'HOURLY' | 'DAILY' | 'WEEK
   request.put('/investment/stock-management/refresh-schedule', { frequency, triggerTime })
 export const historySyncTaskStart = (instrumentType: 'FUND' | 'STOCK') =>
   request.post('/investment/history-sync', null, { params: { instrumentType } })
+export const historySyncTaskStartBatch = (data: {
+  instrumentType: 'FUND' | 'STOCK'
+  items: Array<{ fundType?: 'ONSHORE' | 'OFFSHORE'; code: string }>
+}) => request.post('/investment/history-sync/batch', data)
 export const historySyncTaskLatest = (instrumentType: 'FUND' | 'STOCK', page = 1, pageSize = 10, status = '', keyword = '') =>
   request.get('/investment/history-sync/latest', { params: { instrumentType, status, keyword, page, pageSize } })
 export const historySyncTaskGet = (id: number, page = 1, pageSize = 10, status = '', keyword = '') =>
