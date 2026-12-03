@@ -54,6 +54,15 @@ public class HistorySyncTaskRunner {
         }
     }
 
+    /**
+     * 该任务当前是否还有工作线程在跑。线程已消失（异常退出、从未被提交）的活动任务
+     * 属于卡死状态，可以被强制继续接管。
+     */
+    public boolean hasLiveWorker(long taskId) {
+        Thread worker = runningWorkers.get(taskId);
+        return worker != null && worker.isAlive();
+    }
+
     @Async("historySyncExecutor")
     public void executeAsync(long taskId) {
         if (taskMapper.start(taskId) != 1) {

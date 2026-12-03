@@ -87,8 +87,8 @@ public interface HistorySyncTaskItemMapper extends BaseMapper<HistorySyncTaskIte
     int cancelRunningItems(@Param("taskId") long taskId);
 
     /**
-     * 继续同步时把失败与已取消的标的恢复为待处理，清空上一轮的结果字段，
-     * 已成功的标的保持不变。
+     * 继续同步时把除成功外的标的恢复为待处理（失败、已取消，以及上一轮没跑到的
+     * 等待中/中断残留标的），并清空上一轮的结果字段，已成功的标的保持不变。
      * EXISTS 条件限定只处理已结束的任务，不会把正在执行任务的条目改回待处理。
      */
     @Update("""
@@ -99,7 +99,7 @@ public interface HistorySyncTaskItemMapper extends BaseMapper<HistorySyncTaskIte
                 started_at = NULL,
                 finished_at = NULL
             WHERE task_id = #{taskId}
-              AND status IN ('FAILED', 'CANCELLED')
+              AND status <> 'SUCCESS'
               AND EXISTS (
                   SELECT 1 FROM history_sync_task
                   WHERE id = #{taskId} AND status IN ('COMPLETED', 'FAILED', 'CANCELLED')

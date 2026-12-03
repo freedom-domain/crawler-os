@@ -109,7 +109,8 @@ public class HistorySyncTaskService {
     }
 
     /**
-     * 继续已结束的同步任务：失败与已取消的标的重新排队，已成功的标的保持不变。
+     * 继续已结束的同步任务：失败、已取消以及上一轮未跑到的等待中标的重新排队，
+     * 已成功的标的保持不变。
      * 每个标的的同步本身带覆盖判定（数据已齐全会直接跳过），因此续跑只补真正缺的数据。
      */
     public synchronized HistorySyncTaskResponse resume(long id, int rawPage, int rawPageSize) {
@@ -138,6 +139,28 @@ public class HistorySyncTaskService {
             failUnsubmittedResumedTask(id, "同步任务队列已满，请稍后重试");
         }
         return get(id, rawPage, rawPageSize);
+    }
+
+    /**
+     * 强制继续卡死的活动任务：状态仍是等待中/同步中/正在取消，但工作线程已经不存在
+     * （线程异常退出、提交后从未执行）时，先把它落为失败，再走常规继续流程。
+     * 仍有工作线程在跑时拒绝，避免同一任务被两个线程同时处理。
+     */
+    public synchronized HistorySyncTaskResponse forceResume(long id, int rawPage, int rawPageSize) {
+        HistorySyncTask task = taskMapper.selectById(id);
+        if (task == null) {
+            throw new BizException("历史行情同步任务不存在");
+        }
+        if (!ACTIVE_STATUSES.contains(task.getStatus())) {
+            return resume(id, rawPage, rawPageSize);
+        }
+        if (runner.hasLiveWorker(id)) {
+            throw new BizException("历史行情同步任务正在执行，无需强制继续");
+        }
+        if (taskMapper.markStuckTaskInterrupted(id) != 1) {
+            throw new BizException("任务状态已变化，请刷新后重试");
+        }
+        return resume(id, rawPage, rawPageSize);
     }
 
     public HistorySyncTaskResponse latest(String rawInstrumentType, int rawPage, int rawPageSize) {

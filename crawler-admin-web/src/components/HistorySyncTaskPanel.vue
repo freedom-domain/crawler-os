@@ -179,6 +179,13 @@
           @click="cancelTask"
         >{{ task.status === 'CANCELLING' ? '正在取消' : '取消任务' }}</el-button>
         <el-button
+          v-if="task && isActive(task.status)"
+          type="warning"
+          plain
+          :loading="forceResuming"
+          @click="forceResumeTask"
+        >强制继续</el-button>
+        <el-button
           v-if="resumable"
           type="primary"
           plain
@@ -202,6 +209,7 @@ import {
   historySyncTaskGet,
   historySyncTaskLatest,
   historySyncTaskResume,
+  historySyncTaskForceResume,
   historySyncTaskStart
 } from '@/api'
 
@@ -290,10 +298,31 @@ const taskStatusType = (status: string) => ({
   CANCELLED: 'info'
 }[status] || 'info')
 const isActive = (status?: string) => status === 'PENDING' || status === 'RUNNING' || status === 'CANCELLING'
-// 已结束的任务里还有失败或已取消的标的时，可以在原任务上继续
-const resumable = computed(() => !!task.value
+// 已结束任务里未成功的标的：失败、已取消，以及上一轮没跑到的等待中标的（含中断残留）
+const unfinished = computed(() => {
+  if (!task.value) return null
+  const failed = task.value.failedCount
+  const cancelled = task.value.cancelledCount
+  const pending = Math.max(
+    task.value.totalCount - task.value.successCount - failed - cancelled,
+    0
+  )
+  return { failed, cancelled, pending, total: failed + cancelled + pending }
+})
+// 只要还有未成功的标的，就可以在原任务上继续
+const resumable = computed(() => !!unfinished.value
+  && !!task.value
   && !isActive(task.value.status)
-  && task.value.failedCount + task.value.cancelledCount > 0)
+  && unfinished.value.total > 0)
+const resumeScope = computed(() => {
+  const counts = unfinished.value
+  if (!counts) return ''
+  const parts: string[] = []
+  if (counts.failed > 0) parts.push(`失败 ${counts.failed}`)
+  if (counts.cancelled > 0) parts.push(`已取消 ${counts.cancelled}`)
+  if (counts.pending > 0) parts.push(`等待中 ${counts.pending}`)
+  return parts.join('、')
+})
 
 const loadConcurrency = async () => {
   concurrencyLoading.value = true
@@ -462,9 +491,10 @@ const cancelTask = async () => {
 const resuming = ref(false)
 const resumeTask = async () => {
   if (!task.value || !resumable.value) return
-  const pendingCount = task.value.failedCount + task.value.cancelledCount
+  const counts = unfinished.value
+  if (!counts) return
   if (!await confirm(
-    `将在原任务上重新同步 ${pendingCount} 个失败或已取消的标的；已成功的标的不会重复请求，数据已完整的会直接跳过。确认继续？`,
+    `将在原任务上继续同步 ${counts.total} 个未成功的标的（${resumeScope.value}）；已成功的标的不会重复请求，数据已完整的会直接跳过。确认继续？`,
     { title: '继续历史行情同步', confirmText: '继续同步' }
   )) return
 
@@ -479,6 +509,30 @@ const resumeTask = async () => {
     ElMessage.error(error instanceof Error ? error.message : '继续历史行情同步任务失败')
   } finally {
     resuming.value = false
+  }
+}
+
+// 活动任务但工作线程已消失（线程异常退出、提交后从未执行）时的兜底：
+// 后端仍在工作时会拒绝并提示无需强制继续
+const forceResuming = ref(false)
+const forceResumeTask = async () => {
+  if (!task.value || !isActive(task.value.status)) return
+  if (!await confirm(
+    '仅当该任务的工作线程已消失（线程异常退出或从未开始）时才需要：会重新接管任务，并把未成功的标的（失败、已取消、等待中）重新排队继续；任务仍在正常执行时会直接拒绝。确认强制继续？',
+    { title: '强制继续历史行情同步', confirmText: '强制继续', danger: true }
+  )) return
+
+  forceResuming.value = true
+  try {
+    const response: any = await historySyncTaskForceResume(task.value.id, itemPage.value, itemPageSize.value)
+    task.value = responseData(response)
+    ElMessage.success('同步任务已强制继续')
+    if (task.value && isActive(task.value.status)) beginPolling(task.value.id)
+    else stopPolling()
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '强制继续历史行情同步任务失败')
+  } finally {
+    forceResuming.value = false
   }
 }
 

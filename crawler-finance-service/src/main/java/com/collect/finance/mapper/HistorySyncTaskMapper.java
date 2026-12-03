@@ -60,7 +60,8 @@ public interface HistorySyncTaskMapper extends BaseMapper<HistorySyncTask> {
     /**
      * 把已结束的任务重新排队（继续同步）：只重置计数与时间，标的由
      * {@link HistorySyncTaskItemMapper#resetInterruptedItems} 逐条恢复。
-     * EXISTS 条件保证没有待办标的的任务不会被重新启动。
+     * EXISTS 条件保证全部标的已成功的任务不会被重新启动；等待中的标的也算待办，
+     * 上一轮没跑到的标的会在续跑时一并处理。
      */
     @Update("""
             UPDATE history_sync_task
@@ -81,8 +82,21 @@ public interface HistorySyncTaskMapper extends BaseMapper<HistorySyncTask> {
               AND status IN ('COMPLETED', 'FAILED', 'CANCELLED')
               AND EXISTS (
                   SELECT 1 FROM history_sync_task_item
-                  WHERE task_id = #{taskId} AND status IN ('FAILED', 'CANCELLED')
+                  WHERE task_id = #{taskId} AND status <> 'SUCCESS'
               )
             """)
     int requestResume(@Param("taskId") long taskId);
+
+    /**
+     * 把卡死的活动任务（等待中/同步中/正在取消但没有工作线程在跑）先落为失败，
+     * 再由继续同步的常规流程重新排队，保证每一步的状态都可被恢复。
+     */
+    @Update("""
+            UPDATE history_sync_task
+            SET status = 'FAILED',
+                message = '任务已中断，正在强制继续',
+                completed_at = CURRENT_TIMESTAMP
+            WHERE id = #{taskId} AND status IN ('PENDING', 'RUNNING', 'CANCELLING')
+            """)
+    int markStuckTaskInterrupted(@Param("taskId") long taskId);
 }

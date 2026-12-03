@@ -268,6 +268,13 @@ public class PaperInvestmentController {
         return R.ok(historySyncTaskService.resume(id, page, pageSize));
     }
 
+    @PutMapping("/history-sync/{id}/force-resume")
+    public R<HistorySyncTaskResponse> forceResumeHistorySyncTask(@PathVariable long id,
+                                                                @RequestParam(defaultValue = "1") int page,
+                                                                @RequestParam(defaultValue = "10") int pageSize) {
+        return R.ok(historySyncTaskService.forceResume(id, page, pageSize));
+    }
+
     @GetMapping("/history-sync/concurrency")
     public R<HistorySyncConcurrencyResponse> historySyncConcurrency() {
         return R.ok(historySyncSettingService.getConcurrency());
