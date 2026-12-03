@@ -129,8 +129,37 @@
           <p v-if="task.message" class="task-message">{{ task.message }}</p>
         </div>
 
+        <div class="item-filters">
+          <el-select
+            v-model="itemStatus"
+            class="item-filter-status"
+            placeholder="全部状态"
+            aria-label="按标的同步状态筛选"
+            @change="onItemFilterChange"
+          >
+            <el-option
+              v-for="option in itemStatusOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+          <el-input
+            v-model="itemKeyword"
+            class="item-filter-keyword"
+            placeholder="按代码或名称筛选"
+            clearable
+            aria-label="按代码或名称筛选标的"
+            @keyup.enter="onItemFilterChange"
+            @clear="onItemFilterChange"
+          >
+            <template #append>
+              <el-button :icon="Search" @click="onItemFilterChange">筛选</el-button>
+            </template>
+          </el-input>
+        </div>
         <div class="table-scroll-wrapper">
-          <el-table :data="task.items" stripe resizable border max-height="52vh" v-loading="loadingTask">
+          <el-table :data="task.items" stripe resizable border max-height="48vh" v-loading="loadingTask">
             <el-table-column label="类型" width="100" resizable>
               <template #default="{ row }">{{ row.fundType === 'ONSHORE' ? '场内基金' : row.fundType === 'OFFSHORE' ? '场外基金' : '股票' }}</template>
             </el-table-column>
@@ -153,7 +182,9 @@
             <el-table-column label="完成时间" min-width="170" resizable>
               <template #default="{ row }">{{ dateTime(row.finishedAt) }}</template>
             </el-table-column>
-            <template #empty><el-empty description="该目录当前没有可同步的标的" /></template>
+            <template #empty>
+              <el-empty :description="filtersActive ? '没有符合筛选条件的标的' : '该目录当前没有可同步的标的'" />
+            </template>
           </el-table>
         </div>
         <el-pagination
@@ -201,6 +232,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Search } from '@element-plus/icons-vue'
 import { confirm } from '@/utils/confirm'
 import {
   historySyncConcurrencyGet,
@@ -262,6 +294,9 @@ const concurrencySaving = ref(false)
 const task = ref<SyncTask | null>(null)
 const itemPage = ref(1)
 const itemPageSize = ref(10)
+// 标的列表筛选条件：切换后随分页与轮询一起保持
+const itemStatus = ref('')
+const itemKeyword = ref('')
 let pollingTimer: ReturnType<typeof setInterval> | undefined
 let polling = false
 
@@ -298,6 +333,13 @@ const taskStatusType = (status: string) => ({
   CANCELLED: 'info'
 }[status] || 'info')
 const isActive = (status?: string) => status === 'PENDING' || status === 'RUNNING' || status === 'CANCELLING'
+// 标的（条目）级状态筛选，与表格里的状态标签共用文案
+const itemStatusOptions = [
+  { value: '', label: '全部状态' },
+  ...['PENDING', 'RUNNING', 'SUCCESS', 'FAILED', 'CANCELLED']
+    .map(value => ({ value, label: taskStatusLabel(value) }))
+]
+const filtersActive = computed(() => !!itemStatus.value || !!itemKeyword.value.trim())
 // 已结束任务里未成功的标的：失败、已取消，以及上一轮没跑到的等待中标的（含中断残留）
 const unfinished = computed(() => {
   if (!task.value) return null
@@ -399,7 +441,9 @@ const loadTask = async (id: number, showError = true) => {
   if (loadingTask.value) return
   loadingTask.value = true
   try {
-    const response: any = await historySyncTaskGet(id, itemPage.value, itemPageSize.value)
+    const response: any = await historySyncTaskGet(
+      id, itemPage.value, itemPageSize.value, itemStatus.value, itemKeyword.value.trim()
+    )
     task.value = responseData(response)
     if (!isActive(task.value?.status)) stopPolling()
   } catch (error) {
@@ -428,6 +472,8 @@ const startTask = async () => {
 
   starting.value = true
   itemPage.value = 1
+  itemStatus.value = ''
+  itemKeyword.value = ''
   try {
     const response: any = await historySyncTaskStart(props.instrumentType)
     task.value = responseData(response)
@@ -445,7 +491,9 @@ const openLatest = async () => {
   loadingLatest.value = true
   itemPage.value = 1
   try {
-    const response: any = await historySyncTaskLatest(props.instrumentType, itemPage.value, itemPageSize.value)
+    const response: any = await historySyncTaskLatest(
+      props.instrumentType, itemPage.value, itemPageSize.value, itemStatus.value, itemKeyword.value.trim()
+    )
     task.value = responseData(response)
     dialogVisible.value = true
     if (task.value && isActive(task.value.status)) beginPolling(task.value.id)
@@ -458,6 +506,10 @@ const openLatest = async () => {
 
 const loadCurrentTask = () => {
   if (task.value) void loadTask(task.value.id)
+}
+const onItemFilterChange = () => {
+  itemPage.value = 1
+  loadCurrentTask()
 }
 const onPageSizeChange = () => {
   itemPage.value = 1
@@ -476,7 +528,10 @@ const cancelTask = async () => {
 
   cancelling.value = true
   try {
-    const response: any = await historySyncTaskCancel(task.value.id, itemPage.value, itemPageSize.value)
+    // 操作后按当前筛选条件回读，列表不会因为状态变化而跳页
+    const response: any = await historySyncTaskCancel(
+      task.value.id, itemPage.value, itemPageSize.value, itemStatus.value, itemKeyword.value.trim()
+    )
     task.value = responseData(response)
     ElMessage.success(task.value?.status === 'CANCELLED' ? '同步任务已取消' : '已请求取消，将在当前标的完成后停止')
     if (task.value && isActive(task.value.status)) beginPolling(task.value.id)
@@ -500,7 +555,9 @@ const resumeTask = async () => {
 
   resuming.value = true
   try {
-    const response: any = await historySyncTaskResume(task.value.id, itemPage.value, itemPageSize.value)
+    const response: any = await historySyncTaskResume(
+      task.value.id, itemPage.value, itemPageSize.value, itemStatus.value, itemKeyword.value.trim()
+    )
     task.value = responseData(response)
     ElMessage.success('同步任务已继续')
     if (task.value && isActive(task.value.status)) beginPolling(task.value.id)
@@ -524,7 +581,9 @@ const forceResumeTask = async () => {
 
   forceResuming.value = true
   try {
-    const response: any = await historySyncTaskForceResume(task.value.id, itemPage.value, itemPageSize.value)
+    const response: any = await historySyncTaskForceResume(
+      task.value.id, itemPage.value, itemPageSize.value, itemStatus.value, itemKeyword.value.trim()
+    )
     task.value = responseData(response)
     ElMessage.success('同步任务已强制继续')
     if (task.value && isActive(task.value.status)) beginPolling(task.value.id)
@@ -640,6 +699,18 @@ defineExpose({
   justify-content: flex-end;
   margin-top: 14px;
 }
+.item-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.item-filters .item-filter-status {
+  width: 140px;
+}
+.item-filters .item-filter-keyword {
+  width: min(300px, 100%);
+}
 @media (max-width: 650px) {
   .history-sync-panel {
     flex-wrap: wrap;
@@ -647,6 +718,10 @@ defineExpose({
   .concurrency-fields {
     grid-template-columns: 1fr;
     gap: 16px;
+  }
+  .item-filters .item-filter-status,
+  .item-filters .item-filter-keyword {
+    width: 100%;
   }
 }
 </style>

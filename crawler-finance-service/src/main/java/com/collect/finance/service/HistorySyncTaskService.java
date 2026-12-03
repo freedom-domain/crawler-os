@@ -24,6 +24,8 @@ public class HistorySyncTaskService {
 
     private static final Set<String> INSTRUMENT_TYPES = Set.of("FUND", "STOCK");
     private static final Set<String> ACTIVE_STATUSES = Set.of("PENDING", "RUNNING", "CANCELLING");
+    /** 标的（条目）状态，用于同步记录里的状态筛选；任务级状态不在此列 */
+    private static final Set<String> ITEM_STATUSES = Set.of("PENDING", "RUNNING", "SUCCESS", "FAILED", "CANCELLED");
 
     private final HistorySyncTaskMapper taskMapper;
     private final HistorySyncTaskItemMapper itemMapper;
@@ -76,34 +78,34 @@ public class HistorySyncTaskService {
                 failUnsubmittedTask(task);
             }
         }
-        return get(task.getId(), 1, 10);
+        return get(task.getId(), null, null, 1, 10);
     }
 
-    public HistorySyncTaskResponse get(long id, int rawPage, int rawPageSize) {
+    public HistorySyncTaskResponse get(long id, String rawStatus, String rawKeyword, int rawPage, int rawPageSize) {
         HistorySyncTask task = taskMapper.selectById(id);
         if (task == null) {
             throw new BizException("历史行情同步任务不存在");
         }
-        return toResponse(task, rawPage, rawPageSize);
+        return toResponse(task, rawStatus, rawKeyword, rawPage, rawPageSize);
     }
 
-    public HistorySyncTaskResponse cancel(long id, int rawPage, int rawPageSize) {
+    public HistorySyncTaskResponse cancel(long id, String rawStatus, String rawKeyword, int rawPage, int rawPageSize) {
         HistorySyncTask task = taskMapper.selectById(id);
         if (task == null) {
             throw new BizException("历史行情同步任务不存在");
         }
         if ("PENDING".equals(task.getStatus()) && taskMapper.cancelPending(id) == 1) {
             itemMapper.cancelPendingItems(id);
-            return get(id, rawPage, rawPageSize);
+            return get(id, rawStatus, rawKeyword, rawPage, rawPageSize);
         }
         if (taskMapper.requestCancellation(id) == 1) {
             // 立即中断正在执行的同步（进行中的请求/分段循环马上停止）
             runner.requestCancellation(id);
-            return get(id, rawPage, rawPageSize);
+            return get(id, rawStatus, rawKeyword, rawPage, rawPageSize);
         }
         task = taskMapper.selectById(id);
         if (task != null && ("CANCELLING".equals(task.getStatus()) || "CANCELLED".equals(task.getStatus()))) {
-            return toResponse(task, rawPage, rawPageSize);
+            return toResponse(task, rawStatus, rawKeyword, rawPage, rawPageSize);
         }
         throw new BizException("历史行情同步任务已结束，无法取消");
     }
@@ -113,7 +115,8 @@ public class HistorySyncTaskService {
      * 已成功的标的保持不变。
      * 每个标的的同步本身带覆盖判定（数据已齐全会直接跳过），因此续跑只补真正缺的数据。
      */
-    public synchronized HistorySyncTaskResponse resume(long id, int rawPage, int rawPageSize) {
+    public synchronized HistorySyncTaskResponse resume(long id, String rawStatus, String rawKeyword,
+                                                       int rawPage, int rawPageSize) {
         HistorySyncTask task = taskMapper.selectById(id);
         if (task == null) {
             throw new BizException("历史行情同步任务不存在");
@@ -138,7 +141,7 @@ public class HistorySyncTaskService {
         } catch (RejectedExecutionException exception) {
             failUnsubmittedResumedTask(id, "同步任务队列已满，请稍后重试");
         }
-        return get(id, rawPage, rawPageSize);
+        return get(id, rawStatus, rawKeyword, rawPage, rawPageSize);
     }
 
     /**
@@ -146,13 +149,14 @@ public class HistorySyncTaskService {
      * （线程异常退出、提交后从未执行）时，先把它落为失败，再走常规继续流程。
      * 仍有工作线程在跑时拒绝，避免同一任务被两个线程同时处理。
      */
-    public synchronized HistorySyncTaskResponse forceResume(long id, int rawPage, int rawPageSize) {
+    public synchronized HistorySyncTaskResponse forceResume(long id, String rawStatus, String rawKeyword,
+                                                            int rawPage, int rawPageSize) {
         HistorySyncTask task = taskMapper.selectById(id);
         if (task == null) {
             throw new BizException("历史行情同步任务不存在");
         }
         if (!ACTIVE_STATUSES.contains(task.getStatus())) {
-            return resume(id, rawPage, rawPageSize);
+            return resume(id, rawStatus, rawKeyword, rawPage, rawPageSize);
         }
         if (runner.hasLiveWorker(id)) {
             throw new BizException("历史行情同步任务正在执行，无需强制继续");
@@ -160,10 +164,11 @@ public class HistorySyncTaskService {
         if (taskMapper.markStuckTaskInterrupted(id) != 1) {
             throw new BizException("任务状态已变化，请刷新后重试");
         }
-        return resume(id, rawPage, rawPageSize);
+        return resume(id, rawStatus, rawKeyword, rawPage, rawPageSize);
     }
 
-    public HistorySyncTaskResponse latest(String rawInstrumentType, int rawPage, int rawPageSize) {
+    public HistorySyncTaskResponse latest(String rawInstrumentType, String rawStatus, String rawKeyword,
+                                          int rawPage, int rawPageSize) {
         String instrumentType = rawInstrumentType == null ? "" : rawInstrumentType.trim().toUpperCase(Locale.ROOT);
         if (!INSTRUMENT_TYPES.contains(instrumentType)) {
             throw new BizException("同步类型仅支持 FUND 或 STOCK");
@@ -172,7 +177,7 @@ public class HistorySyncTaskService {
                 .eq(HistorySyncTask::getInstrumentType, instrumentType)
                 .orderByDesc(HistorySyncTask::getId)
                 .last("LIMIT 1"));
-        return task == null ? null : toResponse(task, rawPage, rawPageSize);
+        return task == null ? null : toResponse(task, rawStatus, rawKeyword, rawPage, rawPageSize);
     }
 
     public void markSubmissionFailure(long taskId, String message) {
@@ -246,10 +251,13 @@ public class HistorySyncTaskService {
         }
     }
 
-    private HistorySyncTaskResponse toResponse(HistorySyncTask task, int rawPage, int rawPageSize) {
+    private HistorySyncTaskResponse toResponse(HistorySyncTask task, String rawStatus, String rawKeyword,
+                                               int rawPage, int rawPageSize) {
         int page = Math.max(rawPage, 1);
         int pageSize = Math.min(Math.max(rawPageSize, 1), 100);
         long offset = (long) (page - 1) * pageSize;
+        String status = normalizeItemStatus(rawStatus);
+        String keyword = normalizeKeyword(rawKeyword);
         HistorySyncTaskResponse response = new HistorySyncTaskResponse();
         response.setId(task.getId());
         response.setInstrumentType(task.getInstrumentType());
@@ -265,10 +273,26 @@ public class HistorySyncTaskService {
         response.setMessage(task.getMessage());
         response.setItemPage(page);
         response.setItemPageSize(pageSize);
-        response.setItemTotal((int) itemMapper.countByTaskId(task.getId()));
-        response.setItems(itemMapper.selectByTaskId(task.getId(), pageSize, offset)
+        response.setItemTotal((int) itemMapper.countByTaskId(task.getId(), status, keyword));
+        response.setItems(itemMapper.selectByTaskId(task.getId(), status, keyword, pageSize, offset)
                 .stream().map(this::toItemResponse).toList());
         return response;
+    }
+
+    /**
+     * 标的状态筛选：空表示不限；非法值直接报错，避免拼错状态时静默返回全部条目。
+     */
+    private String normalizeItemStatus(String rawStatus) {
+        String status = rawStatus == null || rawStatus.isBlank()
+                ? null : rawStatus.trim().toUpperCase(Locale.ROOT);
+        if (status != null && !ITEM_STATUSES.contains(status)) {
+            throw new BizException("标的状态仅支持 PENDING、RUNNING、SUCCESS、FAILED 或 CANCELLED");
+        }
+        return status;
+    }
+
+    private String normalizeKeyword(String rawKeyword) {
+        return rawKeyword == null || rawKeyword.isBlank() ? null : rawKeyword.trim();
     }
 
     private HistorySyncTaskItemResponse toItemResponse(HistorySyncTaskItem item) {

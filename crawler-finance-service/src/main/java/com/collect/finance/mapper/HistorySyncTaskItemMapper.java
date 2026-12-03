@@ -30,8 +30,16 @@ public interface HistorySyncTaskItemMapper extends BaseMapper<HistorySyncTaskIte
     int insertStockItems(@Param("taskId") long taskId);
 
     @Select("""
+            <script>
             SELECT * FROM history_sync_task_item
             WHERE task_id = #{taskId}
+            <if test="status != null and status != ''">
+                AND status = #{status}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (code LIKE CONCAT('%', #{keyword}, '%')
+                     OR name LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
             ORDER BY CASE status
                 WHEN 'RUNNING' THEN 0
                 WHEN 'FAILED' THEN 1
@@ -39,8 +47,11 @@ public interface HistorySyncTaskItemMapper extends BaseMapper<HistorySyncTaskIte
                 ELSE 3
             END, id DESC
             LIMIT #{limit} OFFSET #{offset}
+            </script>
             """)
     List<HistorySyncTaskItem> selectByTaskId(@Param("taskId") long taskId,
+                                             @Param("status") String status,
+                                             @Param("keyword") String keyword,
                                              @Param("limit") int limit, @Param("offset") long offset);
 
     @Select("""
@@ -107,8 +118,21 @@ public interface HistorySyncTaskItemMapper extends BaseMapper<HistorySyncTaskIte
             """)
     int resetInterruptedItems(@Param("taskId") long taskId);
 
-    @Select("SELECT COUNT(*) FROM history_sync_task_item WHERE task_id = #{taskId}")
-    long countByTaskId(@Param("taskId") long taskId);
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM history_sync_task_item
+            WHERE task_id = #{taskId}
+            <if test="status != null and status != ''">
+                AND status = #{status}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (code LIKE CONCAT('%', #{keyword}, '%')
+                     OR name LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            </script>
+            """)
+    long countByTaskId(@Param("taskId") long taskId,
+                       @Param("status") String status, @Param("keyword") String keyword);
 
     @Select("""
             SELECT COUNT(*) FROM history_sync_task_item

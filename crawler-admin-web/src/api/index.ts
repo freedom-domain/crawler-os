@@ -483,16 +483,16 @@ export const stockRefreshScheduleUpdate = (frequency: 'HOURLY' | 'DAILY' | 'WEEK
   request.put('/investment/stock-management/refresh-schedule', { frequency, triggerTime })
 export const historySyncTaskStart = (instrumentType: 'FUND' | 'STOCK') =>
   request.post('/investment/history-sync', null, { params: { instrumentType } })
-export const historySyncTaskLatest = (instrumentType: 'FUND' | 'STOCK', page = 1, pageSize = 10) =>
-  request.get('/investment/history-sync/latest', { params: { instrumentType, page, pageSize } })
-export const historySyncTaskGet = (id: number, page = 1, pageSize = 10) =>
-  request.get(`/investment/history-sync/${id}`, { params: { page, pageSize } })
-export const historySyncTaskCancel = (id: number, page = 1, pageSize = 10) =>
-  request.put(`/investment/history-sync/${id}/cancel`, null, { params: { page, pageSize } })
-export const historySyncTaskResume = (id: number, page = 1, pageSize = 10) =>
-  request.put(`/investment/history-sync/${id}/resume`, null, { params: { page, pageSize } })
-export const historySyncTaskForceResume = (id: number, page = 1, pageSize = 10) =>
-  request.put(`/investment/history-sync/${id}/force-resume`, null, { params: { page, pageSize } })
+export const historySyncTaskLatest = (instrumentType: 'FUND' | 'STOCK', page = 1, pageSize = 10, status = '', keyword = '') =>
+  request.get('/investment/history-sync/latest', { params: { instrumentType, status, keyword, page, pageSize } })
+export const historySyncTaskGet = (id: number, page = 1, pageSize = 10, status = '', keyword = '') =>
+  request.get(`/investment/history-sync/${id}`, { params: { page, pageSize, status, keyword } })
+export const historySyncTaskCancel = (id: number, page = 1, pageSize = 10, status = '', keyword = '') =>
+  request.put(`/investment/history-sync/${id}/cancel`, null, { params: { page, pageSize, status, keyword } })
+export const historySyncTaskResume = (id: number, page = 1, pageSize = 10, status = '', keyword = '') =>
+  request.put(`/investment/history-sync/${id}/resume`, null, { params: { page, pageSize, status, keyword } })
+export const historySyncTaskForceResume = (id: number, page = 1, pageSize = 10, status = '', keyword = '') =>
+  request.put(`/investment/history-sync/${id}/force-resume`, null, { params: { page, pageSize, status, keyword } })
 export const historySyncConcurrencyGet = () => request.get('/investment/history-sync/concurrency')
 export const historySyncConcurrencyUpdate = (
   concurrency: number,

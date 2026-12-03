@@ -242,37 +242,47 @@ public class PaperInvestmentController {
 
     @GetMapping("/history-sync/latest")
     public R<HistorySyncTaskResponse> latestHistorySync(@RequestParam String instrumentType,
+                                                       @RequestParam(required = false) String status,
+                                                       @RequestParam(required = false) String keyword,
                                                        @RequestParam(defaultValue = "1") int page,
                                                        @RequestParam(defaultValue = "10") int pageSize) {
-        return R.ok(historySyncTaskService.latest(instrumentType, page, pageSize));
+        return R.ok(historySyncTaskService.latest(instrumentType, status, keyword, page, pageSize));
     }
 
     @GetMapping("/history-sync/{id}")
     public R<HistorySyncTaskResponse> historySyncTask(@PathVariable long id,
+                                                     @RequestParam(required = false) String status,
+                                                     @RequestParam(required = false) String keyword,
                                                      @RequestParam(defaultValue = "1") int page,
                                                      @RequestParam(defaultValue = "10") int pageSize) {
-        return R.ok(historySyncTaskService.get(id, page, pageSize));
+        return R.ok(historySyncTaskService.get(id, status, keyword, page, pageSize));
     }
 
     @PutMapping("/history-sync/{id}/cancel")
     public R<HistorySyncTaskResponse> cancelHistorySyncTask(@PathVariable long id,
+                                                           @RequestParam(required = false) String status,
+                                                           @RequestParam(required = false) String keyword,
                                                            @RequestParam(defaultValue = "1") int page,
                                                            @RequestParam(defaultValue = "10") int pageSize) {
-        return R.ok(historySyncTaskService.cancel(id, page, pageSize));
+        return R.ok(historySyncTaskService.cancel(id, status, keyword, page, pageSize));
     }
 
     @PutMapping("/history-sync/{id}/resume")
     public R<HistorySyncTaskResponse> resumeHistorySyncTask(@PathVariable long id,
+                                                           @RequestParam(required = false) String status,
+                                                           @RequestParam(required = false) String keyword,
                                                            @RequestParam(defaultValue = "1") int page,
                                                            @RequestParam(defaultValue = "10") int pageSize) {
-        return R.ok(historySyncTaskService.resume(id, page, pageSize));
+        return R.ok(historySyncTaskService.resume(id, status, keyword, page, pageSize));
     }
 
     @PutMapping("/history-sync/{id}/force-resume")
     public R<HistorySyncTaskResponse> forceResumeHistorySyncTask(@PathVariable long id,
+                                                                @RequestParam(required = false) String status,
+                                                                @RequestParam(required = false) String keyword,
                                                                 @RequestParam(defaultValue = "1") int page,
                                                                 @RequestParam(defaultValue = "10") int pageSize) {
-        return R.ok(historySyncTaskService.forceResume(id, page, pageSize));
+        return R.ok(historySyncTaskService.forceResume(id, status, keyword, page, pageSize));
     }
 
     @GetMapping("/history-sync/concurrency")
