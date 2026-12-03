@@ -3,6 +3,7 @@ package com.collect.finance.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.collect.common.exception.BizException;
+import com.collect.finance.config.HistoryChunkWindow;
 import com.collect.finance.dto.FundManagementItem;
 import com.collect.finance.dto.HistoryCacheCoverage;
 import com.collect.finance.dto.FundWatchlistRequest;
@@ -55,17 +56,20 @@ public class FundManagementService {
     private final FundCatalogMapper catalogMapper;
     private final TencentFundHistoryClient onshoreClient;
     private final EastmoneyOffExchangeFundClient offshoreClient;
+    private final HistoryChunkWindow chunkWindow;
 
     public FundManagementService(FundWatchlistMapper watchlistMapper, FundHistoryCacheMapper cacheMapper,
                                 FundHistoryCacheService cacheService, FundCatalogMapper catalogMapper,
                                 TencentFundHistoryClient onshoreClient,
-                                EastmoneyOffExchangeFundClient offshoreClient) {
+                                EastmoneyOffExchangeFundClient offshoreClient,
+                                HistoryChunkWindow chunkWindow) {
         this.watchlistMapper = watchlistMapper;
         this.cacheMapper = cacheMapper;
         this.cacheService = cacheService;
         this.catalogMapper = catalogMapper;
         this.onshoreClient = onshoreClient;
         this.offshoreClient = offshoreClient;
+        this.chunkWindow = chunkWindow;
     }
 
     public List<FundManagementItem> list() {
@@ -120,6 +124,8 @@ public class FundManagementService {
         LocalDate endDate = LocalDate.now(MARKET_ZONE);
         InceptionInfo inception = resolveInceptionInfo(fundType, code);
         LocalDate startDate = inception.startDate();
+        // 单次拉取的时间跨度可配置（history_sync_setting.chunk_days），场内客户端内也按该跨度分段请求
+        int chunkDays = HistoryChunkWindow.resolveChunkDays(startDate, endDate, chunkWindow.getChunkDays());
         List<HistoryCacheCoverage> coverage = cacheMapper.selectCoverage(fundType, code);
         if (cacheCoversHistory(fundType, inception, endDate, coverage)) {
             int cachedPoints = coverage.stream()
@@ -146,22 +152,20 @@ public class FundManagementService {
                         false);
             }
             return new FullHistorySyncResult(totalPoints,
-                    inceptionPrefix(inception) + "按年同步日/周/月线完成", true);
+                    inceptionPrefix(inception) + "按 " + chunkDays + " 天分段同步日/周/月线完成", true);
         }
         int totalPoints = 0;
         List<String> failures = new ArrayList<>();
-        // 场外净值同样从成立（入场）时间开始，按一年一段同步
-        for (LocalDate yearStart = startDate; !yearStart.isAfter(endDate); yearStart = yearStart.plusYears(1)) {
-            LocalDate yearEnd = yearStart.plusYears(1).minusDays(1);
-            if (yearEnd.isAfter(endDate)) {
-                yearEnd = endDate;
-            }
+        // 场外净值同样从成立（入场）时间开始，按配置的时间跨度分段同步
+        for (LocalDate segmentStart = startDate; !segmentStart.isAfter(endDate);
+             segmentStart = segmentStart.plusDays(chunkDays)) {
+            LocalDate segmentEnd = HistoryChunkWindow.segmentEnd(segmentStart, endDate, chunkDays);
             try {
-                totalPoints += offshoreClient.getHistory(code, yearStart, yearEnd).getPoints().size();
+                totalPoints += offshoreClient.getHistory(code, segmentStart, segmentEnd).getPoints().size();
             } catch (SyncTaskCancelledException exception) {
                 throw exception;
             } catch (RuntimeException exception) {
-                failures.add(yearStart.getYear() + "年：" + errorMessage(exception));
+                failures.add(segmentStart + " 起：" + errorMessage(exception));
             }
         }
         if (totalPoints == 0) {
@@ -170,10 +174,10 @@ public class FundManagementService {
         }
         if (!failures.isEmpty()) {
             return new FullHistorySyncResult(totalPoints,
-                    "部分年份同步失败；" + totalPoints + " 个数据点已缓存。" + joinFailures(failures), false);
+                    "部分时间段同步失败；" + totalPoints + " 个数据点已缓存。" + joinFailures(failures), false);
         }
         return new FullHistorySyncResult(totalPoints,
-                inceptionPrefix(inception) + "按年同步历史净值完成", true);
+                inceptionPrefix(inception) + "按 " + chunkDays + " 天分段同步历史净值完成", true);
     }
 
     /**

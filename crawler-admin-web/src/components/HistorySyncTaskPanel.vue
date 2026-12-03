@@ -11,7 +11,7 @@
         <section class="concurrency-section">
           <div class="section-heading">
             <h3>同步速度</h3>
-            <p>设置同步任务的处理规模和行情请求节奏。</p>
+            <p>设置同步任务的处理规模、行情请求节奏和单次拉取的时间跨度。</p>
           </div>
           <div class="concurrency-fields">
             <div class="concurrency-field">
@@ -48,6 +48,27 @@
               </div>
               <p class="field-hint">相邻请求至少间隔此时长；设为 0 表示不限制，默认 1,000 毫秒。</p>
             </div>
+            <div class="concurrency-field">
+              <label for="history-sync-chunk-days">单次拉取跨度</label>
+              <div class="field-control">
+                <el-input-number
+                  id="history-sync-chunk-days"
+                  v-model="chunkDays"
+                  :min="30"
+                  :max="366"
+                  :step="1"
+                  controls-position="right"
+                  :disabled="concurrencyLoading || concurrencySaving"
+                  aria-label="历史行情单次拉取跨度天数"
+                />
+                <span class="field-unit">天</span>
+              </div>
+              <p class="field-hint">
+                每段历史行情请求覆盖的时间跨度，范围为 30–366 天，默认 365（约一年一段）。
+                跨度越小，被限流或出错时需要重做的数据越少，但请求总数更多；跨度越大请求更少，受接口单次返回条数上限约束。
+                区间过长导致分段过多时，会自动放大实际跨度（单个标的单次查询最多 250 段）。
+              </p>
+            </div>
           </div>
         </section>
 
@@ -77,6 +98,7 @@
             concurrency === savedConcurrency
             && sameProviders(providers, savedProviders)
             && requestIntervalMillis === savedRequestIntervalMillis
+            && chunkDays === savedChunkDays
           )"
           @click="saveConcurrency"
         >保存</el-button>
@@ -211,6 +233,8 @@ const concurrency = ref(1)
 const savedConcurrency = ref(1)
 const requestIntervalMillis = ref(1000)
 const savedRequestIntervalMillis = ref(1000)
+const chunkDays = ref(365)
+const savedChunkDays = ref(365)
 const providers = ref<string[]>(['TENCENT'])
 const savedProviders = ref<string[]>(['TENCENT'])
 const providerOptions = [
@@ -234,6 +258,7 @@ const concurrencyResponseData = (response: any): {
   concurrency: number
   providers: string[]
   requestIntervalMillis: number
+  chunkDays: number
 } => response.data
 const sameProviders = (left: string[], right: string[]) =>
   left.length === right.length && left.every(provider => right.includes(provider))
@@ -267,6 +292,8 @@ const loadConcurrency = async () => {
     savedConcurrency.value = concurrency.value
     requestIntervalMillis.value = settings.requestIntervalMillis
     savedRequestIntervalMillis.value = requestIntervalMillis.value
+    chunkDays.value = settings.chunkDays
+    savedChunkDays.value = settings.chunkDays
     providers.value = [...settings.providers]
     savedProviders.value = [...settings.providers]
   } catch (error) {
@@ -295,16 +322,22 @@ const saveConcurrency = async () => {
     ElMessage.warning('历史行情请求间隔需为 0 到 60000 毫秒的整数')
     return
   }
+  if (!Number.isInteger(chunkDays.value) || chunkDays.value < 30 || chunkDays.value > 366) {
+    ElMessage.warning('历史行情单次拉取跨度需为 30 到 366 天的整数')
+    return
+  }
   concurrencySaving.value = true
   try {
     const response: any = await historySyncConcurrencyUpdate(
-      concurrency.value, providers.value, requestIntervalMillis.value
+      concurrency.value, providers.value, requestIntervalMillis.value, chunkDays.value
     )
     const settings = concurrencyResponseData(response)
     concurrency.value = settings.concurrency
     savedConcurrency.value = concurrency.value
     requestIntervalMillis.value = settings.requestIntervalMillis
     savedRequestIntervalMillis.value = requestIntervalMillis.value
+    chunkDays.value = settings.chunkDays
+    savedChunkDays.value = settings.chunkDays
     providers.value = [...settings.providers]
     savedProviders.value = [...settings.providers]
     ElMessage.success('历史行情 API 与并发配置已保存')
@@ -460,6 +493,10 @@ defineExpose({
   color: var(--el-text-color-regular);
   font-size: 14px;
   font-weight: 600;
+}
+/* 单次拉取跨度的说明较长，独占一行避免被压成窄列 */
+.concurrency-fields .concurrency-field:nth-child(3) {
+  grid-column: 1 / -1;
 }
 .field-control {
   display: flex;

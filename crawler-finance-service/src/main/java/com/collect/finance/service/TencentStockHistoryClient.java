@@ -1,6 +1,7 @@
 package com.collect.finance.service;
 
 import com.collect.common.exception.BizException;
+import com.collect.finance.config.HistoryChunkWindow;
 import com.collect.finance.config.HistoryRequestLimiter;
 import com.collect.finance.dto.StockHistoryPoint;
 import com.collect.finance.dto.StockHistoryResponse;
@@ -37,29 +38,30 @@ public class TencentStockHistoryClient {
 
     private final StockHistoryCacheService historyCacheService;
     private final HistoryRequestLimiter requestLimiter;
+    private final HistoryChunkWindow chunkWindow;
 
     @Value("${investment.tencent-history-url:https://web.ifzq.gtimg.cn/appstock/app/fqkline/get}")
     private String historyUrl;
 
     public TencentStockHistoryClient(StockHistoryCacheService historyCacheService,
-                                     HistoryRequestLimiter requestLimiter) {
+                                     HistoryRequestLimiter requestLimiter,
+                                     HistoryChunkWindow chunkWindow) {
         this.historyCacheService = historyCacheService;
         this.requestLimiter = requestLimiter;
+        this.chunkWindow = chunkWindow;
     }
 
     public StockHistoryResponse getHistory(String code, LocalDate startDate, LocalDate endDate) {
         String dataKey = marketCode(code) + code;
         TreeMap<LocalDate, StockHistoryPoint> pointMap = new TreeMap<>();
         String name = code;
-        // 全量历史按一年一次分段请求，避免单次请求超出接口返回上限
+        // 全量历史按配置的跨度分段请求，避免单次请求超出接口返回上限；一次查询内跨度固定
+        int chunkDays = HistoryChunkWindow.resolveChunkDays(startDate, endDate, chunkWindow.getChunkDays());
         for (LocalDate chunkStart = startDate; !chunkStart.isAfter(endDate); ) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new SyncTaskCancelledException("历史行情同步已取消");
             }
-            LocalDate chunkEnd = chunkStart.plusYears(1).minusDays(1);
-            if (chunkEnd.isAfter(endDate)) {
-                chunkEnd = endDate;
-            }
+            LocalDate chunkEnd = HistoryChunkWindow.segmentEnd(chunkStart, endDate, chunkDays);
             JsonNode root = fetch(dataKey, chunkStart, chunkEnd);
             if (root.path("code").asInt(-1) != 0) {
                 throw new BizException("历史行情服务返回错误：" + root.path("msg").asText("未知错误"));
@@ -84,7 +86,7 @@ public class TencentStockHistoryClient {
                     }
                 }
             } else {
-                // 该年份没有行情数据（如尚未完成上市），继续下一年
+                // 该时间段没有行情数据（如尚未完成上市），继续下一段
                 log.debug("No day history rows for {} in {}-{}", code, chunkStart, chunkEnd);
             }
             chunkStart = chunkEnd.plusDays(1);

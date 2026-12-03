@@ -45,7 +45,7 @@ public class HistorySyncTaskRunner {
 
     /**
      * 取消请求落库后立即中断该任务的工作线程：进行中的 HTTP 请求、限速等待
-     * 和按年分段循环都会在下一个中断检查点马上停止，实现“立即取消”。
+     * 和分段同步循环都会在下一个中断检查点马上停止，实现“立即取消”。
      */
     public void requestCancellation(long taskId) {
         Thread worker = runningWorkers.get(taskId);

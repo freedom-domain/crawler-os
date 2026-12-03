@@ -694,11 +694,12 @@ CREATE TABLE IF NOT EXISTS history_sync_setting (
     max_concurrent_requests INT NOT NULL DEFAULT 1,
     enabled_apis VARCHAR(128) NOT NULL DEFAULT 'TENCENT',
     request_interval_millis INT NOT NULL DEFAULT 1000,
+    chunk_days INT NOT NULL DEFAULT 365,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-INSERT IGNORE INTO history_sync_setting (id, max_concurrent_requests, enabled_apis, request_interval_millis)
-VALUES (1, 1, 'TENCENT', 1000);
+INSERT IGNORE INTO history_sync_setting (id, max_concurrent_requests, enabled_apis, request_interval_millis, chunk_days)
+VALUES (1, 1, 'TENCENT', 1000, 365);
 
 CREATE TABLE IF NOT EXISTS history_sync_task (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,

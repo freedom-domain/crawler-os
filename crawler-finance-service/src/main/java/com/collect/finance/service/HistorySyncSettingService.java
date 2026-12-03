@@ -1,6 +1,7 @@
 package com.collect.finance.service;
 
 import com.collect.common.exception.BizException;
+import com.collect.finance.config.HistoryChunkWindow;
 import com.collect.finance.config.HistoryRequestLimiter;
 import com.collect.finance.dto.HistorySyncConcurrencyResponse;
 import com.collect.finance.mapper.HistorySyncSettingMapper;
@@ -26,13 +27,16 @@ public class HistorySyncSettingService {
 
     private final HistorySyncSettingMapper settingMapper;
     private final HistoryRequestLimiter requestLimiter;
+    private final HistoryChunkWindow chunkWindow;
     private final ThreadPoolTaskExecutor historySyncExecutor;
 
     public HistorySyncSettingService(HistorySyncSettingMapper settingMapper,
                                      HistoryRequestLimiter requestLimiter,
+                                     HistoryChunkWindow chunkWindow,
                                      @Qualifier("historySyncExecutor") ThreadPoolTaskExecutor historySyncExecutor) {
         this.settingMapper = settingMapper;
         this.requestLimiter = requestLimiter;
+        this.chunkWindow = chunkWindow;
         this.historySyncExecutor = historySyncExecutor;
     }
 
@@ -47,18 +51,26 @@ public class HistorySyncSettingService {
                 || requestIntervalMillis > MAX_REQUEST_INTERVAL_MILLIS) {
             throw new IllegalStateException("历史行情请求间隔配置不存在或超出允许范围 0-60000 毫秒");
         }
+        Integer chunkDays = settingMapper.selectChunkDays();
+        if (chunkDays == null || chunkDays < HistoryChunkWindow.MIN_CHUNK_DAYS
+                || chunkDays > HistoryChunkWindow.MAX_CHUNK_DAYS) {
+            throw new IllegalStateException("历史行情单次拉取跨度配置不存在或超出允许范围 "
+                    + HistoryChunkWindow.MIN_CHUNK_DAYS + "-" + HistoryChunkWindow.MAX_CHUNK_DAYS + " 天");
+        }
         applyConcurrency(concurrency);
         requestLimiter.updateIntervalMillis(requestIntervalMillis);
+        chunkWindow.updateChunkDays(chunkDays);
         parseProviders(settingMapper.selectEnabledApis());
     }
 
     public HistorySyncConcurrencyResponse getConcurrency() {
         return new HistorySyncConcurrencyResponse(requestLimiter.getLimit(),
-                parseProviders(settingMapper.selectEnabledApis()), requestLimiter.getIntervalMillis());
+                parseProviders(settingMapper.selectEnabledApis()), requestLimiter.getIntervalMillis(),
+                chunkWindow.getChunkDays());
     }
 
     public HistorySyncConcurrencyResponse updateSettings(int concurrency, List<String> rawProviders,
-                                                          int requestIntervalMillis) {
+                                                          int requestIntervalMillis, int chunkDays) {
         if (concurrency < MIN_CONCURRENCY || concurrency > MAX_CONCURRENCY) {
             throw new BizException("历史行情并发数量必须为 1 到 20 的整数");
         }
@@ -66,12 +78,18 @@ public class HistorySyncSettingService {
                 || requestIntervalMillis > MAX_REQUEST_INTERVAL_MILLIS) {
             throw new BizException("历史行情请求间隔必须为 0 到 60000 毫秒");
         }
+        if (chunkDays < HistoryChunkWindow.MIN_CHUNK_DAYS || chunkDays > HistoryChunkWindow.MAX_CHUNK_DAYS) {
+            throw new BizException("历史行情单次拉取跨度必须为 " + HistoryChunkWindow.MIN_CHUNK_DAYS
+                    + " 到 " + HistoryChunkWindow.MAX_CHUNK_DAYS + " 天");
+        }
         List<String> providers = normalizeProviders(rawProviders);
-        if (settingMapper.updateSettings(concurrency, String.join(",", providers), requestIntervalMillis) != 1) {
+        if (settingMapper.updateSettings(concurrency, String.join(",", providers), requestIntervalMillis,
+                chunkDays) != 1) {
             throw new IllegalStateException("更新历史行情并发配置失败");
         }
         applyConcurrency(concurrency);
         requestLimiter.updateIntervalMillis(requestIntervalMillis);
+        chunkWindow.updateChunkDays(chunkDays);
         return getConcurrency();
     }
 

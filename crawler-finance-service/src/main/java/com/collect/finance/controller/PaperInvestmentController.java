@@ -269,9 +269,9 @@ public class PaperInvestmentController {
     @PutMapping("/history-sync/concurrency")
     public R<HistorySyncConcurrencyResponse> updateHistorySyncConcurrency(
             @RequestParam int concurrency, @RequestParam String providers,
-            @RequestParam int requestIntervalMillis) {
+            @RequestParam int requestIntervalMillis, @RequestParam int chunkDays) {
         return R.ok(historySyncSettingService.updateSettings(concurrency,
-                java.util.Arrays.asList(providers.split(",")), requestIntervalMillis));
+                java.util.Arrays.asList(providers.split(",")), requestIntervalMillis, chunkDays));
     }
 
     @PostMapping("/stock-management/watchlist")

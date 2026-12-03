@@ -1,6 +1,7 @@
 package com.collect.finance.service;
 
 import com.collect.common.exception.BizException;
+import com.collect.finance.config.HistoryChunkWindow;
 import com.collect.finance.dto.FullHistorySyncResult;
 import com.collect.finance.dto.HistoryCacheCoverage;
 import com.collect.finance.dto.StockBacktestComparison;
@@ -51,17 +52,20 @@ public class StockInvestmentBacktestService {
     private final StockHistoryCacheService historyCacheService;
     private final HistorySyncSettingService historySyncSettingService;
     private final StockCatalogMapper stockCatalogMapper;
+    private final HistoryChunkWindow chunkWindow;
 
     public StockInvestmentBacktestService(TencentStockHistoryClient historyClient,
                                           EastmoneyHistoryClient eastmoneyHistoryClient,
                                           StockHistoryCacheService historyCacheService,
                                           HistorySyncSettingService historySyncSettingService,
-                                          StockCatalogMapper stockCatalogMapper) {
+                                          StockCatalogMapper stockCatalogMapper,
+                                          HistoryChunkWindow chunkWindow) {
         this.historyClient = historyClient;
         this.eastmoneyHistoryClient = eastmoneyHistoryClient;
         this.historyCacheService = historyCacheService;
         this.historySyncSettingService = historySyncSettingService;
         this.stockCatalogMapper = stockCatalogMapper;
+        this.chunkWindow = chunkWindow;
     }
 
     public StockHistoryResponse history(String rawCode, String rawStartDate, String rawEndDate, String source,
@@ -100,10 +104,12 @@ public class StockInvestmentBacktestService {
             return new FullHistorySyncResult(cachedPoints,
                     "缓存已覆盖全部交易日，跳过同步（" + cachedPoints + " 个数据点）", true);
         }
+        int chunkDays = HistoryChunkWindow.resolveChunkDays(startDate, endDate, chunkWindow.getChunkDays());
         StockHistoryResponse response = historyClient.getHistory(code, startDate, endDate);
         return new FullHistorySyncResult(response.getPoints().size(),
                 (FALLBACK_START_DATE.equals(startDate)
-                        ? "未能确定成立日期；" : "自 " + startDate + " 起") + "按年同步日线完成", true);
+                        ? "未能确定成立日期；" : "自 " + startDate + " 起")
+                        + "按 " + chunkDays + " 天分段同步日线完成", true);
     }
 
     /**

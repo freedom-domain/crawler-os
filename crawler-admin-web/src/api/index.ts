@@ -493,9 +493,10 @@ export const historySyncConcurrencyGet = () => request.get('/investment/history-
 export const historySyncConcurrencyUpdate = (
   concurrency: number,
   providers: string[],
-  requestIntervalMillis: number
+  requestIntervalMillis: number,
+  chunkDays: number
 ) => request.put('/investment/history-sync/concurrency', null, {
-  params: { concurrency, providers: providers.join(','), requestIntervalMillis }
+  params: { concurrency, providers: providers.join(','), requestIntervalMillis, chunkDays }
 })
 export const fundWatchlistAdd = (data: { fundType: 'ONSHORE' | 'OFFSHORE'; code: string; frequency: string }) =>
   request.post('/investment/fund-management/watchlist', data)
