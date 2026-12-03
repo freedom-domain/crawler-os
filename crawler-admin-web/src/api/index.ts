@@ -491,6 +491,8 @@ export const historySyncTaskCancel = (id: number, page = 1, pageSize = 10, statu
   request.put(`/investment/history-sync/${id}/cancel`, null, { params: { page, pageSize, status, keyword } })
 export const historySyncTaskResume = (id: number, page = 1, pageSize = 10, status = '', keyword = '') =>
   request.put(`/investment/history-sync/${id}/resume`, null, { params: { page, pageSize, status, keyword } })
+export const historySyncTaskRetry = (id: number, page = 1, pageSize = 10, status = '', keyword = '') =>
+  request.put(`/investment/history-sync/${id}/retry`, null, { params: { page, pageSize, status, keyword } })
 export const historySyncTaskForceResume = (id: number, page = 1, pageSize = 10, status = '', keyword = '') =>
   request.put(`/investment/history-sync/${id}/force-resume`, null, { params: { page, pageSize, status, keyword } })
 export const historySyncConcurrencyGet = () => request.get('/investment/history-sync/concurrency')

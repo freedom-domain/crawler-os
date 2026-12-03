@@ -217,12 +217,19 @@
           @click="forceResumeTask"
         >强制继续</el-button>
         <el-button
-          v-if="resumable"
+          v-if="canContinue"
           type="primary"
           plain
           :loading="resuming"
           @click="resumeTask"
         >继续同步</el-button>
+        <el-button
+          v-if="canRetry"
+          type="warning"
+          plain
+          :loading="retrying"
+          @click="retryTask"
+        >重试</el-button>
         <el-button @click="dialogVisible = false">关闭</el-button>
       </template>
     </el-dialog>
@@ -241,6 +248,7 @@ import {
   historySyncTaskGet,
   historySyncTaskLatest,
   historySyncTaskResume,
+  historySyncTaskRetry,
   historySyncTaskForceResume,
   historySyncTaskStart
 } from '@/api'
@@ -351,16 +359,28 @@ const unfinished = computed(() => {
   )
   return { failed, cancelled, pending, total: failed + cancelled + pending }
 })
-// 只要还有未成功的标的，就可以在原任务上继续
-const resumable = computed(() => !!unfinished.value
+// 继续只补尚未同步的标的（等待中、已取消）；重试把除已成功外的全部重新开始
+const canContinue = computed(() => !!unfinished.value
+  && !!task.value
+  && !isActive(task.value.status)
+  && unfinished.value.cancelled + unfinished.value.pending > 0)
+const canRetry = computed(() => !!unfinished.value
   && !!task.value
   && !isActive(task.value.status)
   && unfinished.value.total > 0)
-const resumeScope = computed(() => {
+const scopeText = computed(() => {
   const counts = unfinished.value
   if (!counts) return ''
   const parts: string[] = []
   if (counts.failed > 0) parts.push(`失败 ${counts.failed}`)
+  if (counts.cancelled > 0) parts.push(`已取消 ${counts.cancelled}`)
+  if (counts.pending > 0) parts.push(`等待中 ${counts.pending}`)
+  return parts.join('、')
+})
+const continueScopeText = computed(() => {
+  const counts = unfinished.value
+  if (!counts) return ''
+  const parts: string[] = []
   if (counts.cancelled > 0) parts.push(`已取消 ${counts.cancelled}`)
   if (counts.pending > 0) parts.push(`等待中 ${counts.pending}`)
   return parts.join('、')
@@ -545,11 +565,13 @@ const cancelTask = async () => {
 
 const resuming = ref(false)
 const resumeTask = async () => {
-  if (!task.value || !resumable.value) return
+  if (!task.value || !canContinue.value) return
   const counts = unfinished.value
   if (!counts) return
   if (!await confirm(
-    `将在原任务上继续同步 ${counts.total} 个未成功的标的（${resumeScope.value}）；已成功的标的不会重复请求，数据已完整的会直接跳过。确认继续？`,
+    `将继续同步该任务中 ${counts.cancelled + counts.pending} 个尚未同步的标的（${continueScopeText.value}）；`
+    + (counts.failed > 0 ? `已失败的 ${counts.failed} 个保持失败不重跑，需要重跑请用「重试」；` : '')
+    + '已同步完成的不会重复请求。确认继续？',
     { title: '继续历史行情同步', confirmText: '继续同步' }
   )) return
 
@@ -569,13 +591,41 @@ const resumeTask = async () => {
   }
 }
 
+// 重试：除已成功外的标的全部重新开始（含已失败的），已成功的保持不变
+const retrying = ref(false)
+const retryTask = async () => {
+  if (!task.value || !canRetry.value) return
+  const counts = unfinished.value
+  if (!counts) return
+  if (!await confirm(
+    `将重新开始该任务中除已成功外的全部标的，共 ${counts.total} 个（${scopeText.value}）；`
+    + '已成功的标的不会重复请求，数据已完整的会直接跳过。确认重试？',
+    { title: '重试历史行情同步', confirmText: '重试' }
+  )) return
+
+  retrying.value = true
+  try {
+    const response: any = await historySyncTaskRetry(
+      task.value.id, itemPage.value, itemPageSize.value, itemStatus.value, itemKeyword.value.trim()
+    )
+    task.value = responseData(response)
+    ElMessage.success('同步任务已重试')
+    if (task.value && isActive(task.value.status)) beginPolling(task.value.id)
+    else stopPolling()
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '重试历史行情同步任务失败')
+  } finally {
+    retrying.value = false
+  }
+}
+
 // 活动任务但工作线程已消失（线程异常退出、提交后从未执行）时的兜底：
 // 后端仍在工作时会拒绝并提示无需强制继续
 const forceResuming = ref(false)
 const forceResumeTask = async () => {
   if (!task.value || !isActive(task.value.status)) return
   if (!await confirm(
-    '仅当该任务的工作线程已消失（线程异常退出或从未开始）时才需要：会重新接管任务，并把未成功的标的（失败、已取消、等待中）重新排队继续；任务仍在正常执行时会直接拒绝。确认强制继续？',
+    '仅当该任务的工作线程已消失（线程异常退出或从未开始）时才需要：会重新接管任务，并把尚未同步的标的（已取消、等待中）重新排队继续，已失败的保持失败不重跑（需要重跑请用重试）；任务仍在正常执行时会直接拒绝。确认强制继续？',
     { title: '强制继续历史行情同步', confirmText: '强制继续', danger: true }
   )) return
 

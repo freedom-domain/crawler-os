@@ -111,18 +111,35 @@ public class HistorySyncTaskService {
     }
 
     /**
-     * 继续已结束的同步任务：失败、已取消以及上一轮未跑到的等待中标的重新排队，
-     * 已成功的标的保持不变。
-     * 每个标的的同步本身带覆盖判定（数据已齐全会直接跳过），因此续跑只补真正缺的数据。
+     * 继续已结束的同步任务：只补尚未同步的标的（等待中、已取消、中断残留），
+     * 已失败的标的保持失败不重跑，需要重跑失败标的请用重试。
      */
     public synchronized HistorySyncTaskResponse resume(long id, String rawStatus, String rawKeyword,
                                                        int rawPage, int rawPageSize) {
+        return restartTask(id, RestartScope.UNSTARTED_ONLY, rawStatus, rawKeyword, rawPage, rawPageSize);
+    }
+
+    /**
+     * 重试已结束的同步任务：除已成功外的标的全部重新开始（含已失败的），
+     * 已成功的标的保持不变。
+     */
+    public synchronized HistorySyncTaskResponse retry(long id, String rawStatus, String rawKeyword,
+                                                      int rawPage, int rawPageSize) {
+        return restartTask(id, RestartScope.ALL_UNSUCCESSFUL, rawStatus, rawKeyword, rawPage, rawPageSize);
+    }
+
+    /**
+     * 继续与重试的共用流程：先按范围把标的恢复为待处理，再条件更新任务状态并重新提交。
+     * 两条语句都带状态条件，重复点击只有一个能启动。
+     */
+    private HistorySyncTaskResponse restartTask(long id, RestartScope scope, String rawStatus, String rawKeyword,
+                                                int rawPage, int rawPageSize) {
         HistorySyncTask task = taskMapper.selectById(id);
         if (task == null) {
             throw new BizException("历史行情同步任务不存在");
         }
         if (ACTIVE_STATUSES.contains(task.getStatus())) {
-            throw new BizException("历史行情同步任务正在执行，无需继续");
+            throw new BizException("历史行情同步任务正在执行，无需" + (scope == RestartScope.ALL_UNSUCCESSFUL ? "重试" : "继续"));
         }
         long activeCount = taskMapper.selectCount(new LambdaQueryWrapper<HistorySyncTask>()
                 .eq(HistorySyncTask::getInstrumentType, task.getInstrumentType())
@@ -130,16 +147,21 @@ public class HistorySyncTaskService {
         if (activeCount > 0) {
             throw new BizException("该类型已有历史行情同步任务正在执行");
         }
-        // 先把待补的标的恢复为待处理，再条件更新任务状态：
-        // 两条语句都带状态条件，重复点击只有一个能启动
-        itemMapper.resetInterruptedItems(id);
-        if (taskMapper.requestResume(id) != 1) {
-            throw new BizException("该任务没有需要同步的标的，请重新发起同步");
+        if (scope == RestartScope.ALL_UNSUCCESSFUL) {
+            itemMapper.resetUnsuccessfulItems(id);
+            if (taskMapper.requestRetry(id) != 1) {
+                throw new BizException("该任务没有需要重试的标的，全部标的均已成功");
+            }
+        } else {
+            itemMapper.resetUnstartedItems(id);
+            if (taskMapper.requestResume(id) != 1) {
+                throw new BizException("该任务没有待同步的标的，失败标的请使用重试");
+            }
         }
         try {
             runner.executeAsync(id);
         } catch (RejectedExecutionException exception) {
-            failUnsubmittedResumedTask(id, "同步任务队列已满，请稍后重试");
+            failUnsubmittedRestartedTask(id, "同步任务队列已满，请稍后重试");
         }
         return get(id, rawStatus, rawKeyword, rawPage, rawPageSize);
     }
@@ -156,7 +178,7 @@ public class HistorySyncTaskService {
             throw new BizException("历史行情同步任务不存在");
         }
         if (!ACTIVE_STATUSES.contains(task.getStatus())) {
-            return resume(id, rawStatus, rawKeyword, rawPage, rawPageSize);
+            return restartTask(id, RestartScope.UNSTARTED_ONLY, rawStatus, rawKeyword, rawPage, rawPageSize);
         }
         if (runner.hasLiveWorker(id)) {
             throw new BizException("历史行情同步任务正在执行，无需强制继续");
@@ -164,7 +186,13 @@ public class HistorySyncTaskService {
         if (taskMapper.markStuckTaskInterrupted(id) != 1) {
             throw new BizException("任务状态已变化，请刷新后重试");
         }
-        return resume(id, rawStatus, rawKeyword, rawPage, rawPageSize);
+        return restartTask(id, RestartScope.UNSTARTED_ONLY, rawStatus, rawKeyword, rawPage, rawPageSize);
+    }
+
+    /** 重新排队范围：只补未同步的，还是除已成功外全部重新开始 */
+    private enum RestartScope {
+        UNSTARTED_ONLY,
+        ALL_UNSUCCESSFUL
     }
 
     public HistorySyncTaskResponse latest(String rawInstrumentType, String rawStatus, String rawKeyword,
@@ -204,9 +232,9 @@ public class HistorySyncTaskService {
     }
 
     /**
-     * 继续同步时任务已有一部分成功条目，只把重新排队的标的标记为失败，不覆盖已完成的部分。
+     * 继续/重试时任务已有一部分成功条目，只把重新排队的标的标记为失败，不覆盖已完成的部分。
      */
-    private void failUnsubmittedResumedTask(long taskId, String message) {
+    private void failUnsubmittedRestartedTask(long taskId, String message) {
         itemMapper.update(null, new LambdaUpdateWrapper<HistorySyncTaskItem>()
                 .eq(HistorySyncTaskItem::getTaskId, taskId)
                 .eq(HistorySyncTaskItem::getStatus, "PENDING")

@@ -98,9 +98,29 @@ public interface HistorySyncTaskItemMapper extends BaseMapper<HistorySyncTaskIte
     int cancelRunningItems(@Param("taskId") long taskId);
 
     /**
-     * 继续同步时把除成功外的标的恢复为待处理（失败、已取消，以及上一轮没跑到的
-     * 等待中/中断残留标的），并清空上一轮的结果字段，已成功的标的保持不变。
-     * EXISTS 条件限定只处理已结束的任务，不会把正在执行任务的条目改回待处理。
+     * 继续同步：只把尚未同步过的标的恢复为待处理（等待中、已取消，以及中断残留的
+     * 同步中标的），已失败的标的保持失败不重跑。
+     * EXISTS 条件限定只处理已结束的任务，此时残留的同步中标的一定是上一轮中断留下的。
+     */
+    @Update("""
+            UPDATE history_sync_task_item
+            SET status = 'PENDING',
+                message = NULL,
+                point_count = NULL,
+                started_at = NULL,
+                finished_at = NULL
+            WHERE task_id = #{taskId}
+              AND status IN ('PENDING', 'CANCELLED', 'RUNNING')
+              AND EXISTS (
+                  SELECT 1 FROM history_sync_task
+                  WHERE id = #{taskId} AND status IN ('COMPLETED', 'FAILED', 'CANCELLED')
+              )
+            """)
+    int resetUnstartedItems(@Param("taskId") long taskId);
+
+    /**
+     * 重试：除已成功外的标的全部重新开始（等待中、已取消、中断残留以及已失败的），
+     * 并清空上一轮的结果字段与数据点数，已成功的标的保持不变。
      */
     @Update("""
             UPDATE history_sync_task_item
@@ -116,7 +136,7 @@ public interface HistorySyncTaskItemMapper extends BaseMapper<HistorySyncTaskIte
                   WHERE id = #{taskId} AND status IN ('COMPLETED', 'FAILED', 'CANCELLED')
               )
             """)
-    int resetInterruptedItems(@Param("taskId") long taskId);
+    int resetUnsuccessfulItems(@Param("taskId") long taskId);
 
     @Select("""
             <script>

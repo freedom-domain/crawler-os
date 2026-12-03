@@ -58,10 +58,43 @@ public interface HistorySyncTaskMapper extends BaseMapper<HistorySyncTask> {
     int finishCancellation(@Param("taskId") long taskId);
 
     /**
-     * 把已结束的任务重新排队（继续同步）：只重置计数与时间，标的由
-     * {@link HistorySyncTaskItemMapper#resetInterruptedItems} 逐条恢复。
-     * EXISTS 条件保证全部标的已成功的任务不会被重新启动；等待中的标的也算待办，
-     * 上一轮没跑到的标的会在续跑时一并处理。
+     * 继续（只补未同步的标的）：把已结束的任务重新排队，标的由
+     * {@link HistorySyncTaskItemMapper#resetUnstartedItems} 逐条恢复。
+     * 已失败的标的保持失败不重跑，因此 finished/failed 计数保留失败部分，
+     * 否则任务永远凑不满 total 也就不会回到已完成。
+     * EXISTS 条件保证没有待同步标的的任务不会被重新启动。
+     */
+    @Update("""
+            UPDATE history_sync_task
+            SET status = 'PENDING',
+                started_at = NULL,
+                completed_at = NULL,
+                message = NULL,
+                finished_count = (
+                    SELECT COUNT(*) FROM history_sync_task_item
+                    WHERE task_id = #{taskId} AND status IN ('SUCCESS', 'FAILED')
+                ),
+                success_count = (
+                    SELECT COUNT(*) FROM history_sync_task_item
+                    WHERE task_id = #{taskId} AND status = 'SUCCESS'
+                ),
+                failed_count = (
+                    SELECT COUNT(*) FROM history_sync_task_item
+                    WHERE task_id = #{taskId} AND status = 'FAILED'
+                )
+            WHERE id = #{taskId}
+              AND status IN ('COMPLETED', 'FAILED', 'CANCELLED')
+              AND EXISTS (
+                  SELECT 1 FROM history_sync_task_item
+                  WHERE task_id = #{taskId} AND status IN ('PENDING', 'CANCELLED', 'RUNNING')
+              )
+            """)
+    int requestResume(@Param("taskId") long taskId);
+
+    /**
+     * 重试（除已成功外全部重新开始）：标的由
+     * {@link HistorySyncTaskItemMapper#resetUnsuccessfulItems} 逐条恢复，
+     * 因此失败计数清零、已完成只保留成功部分。
      */
     @Update("""
             UPDATE history_sync_task
@@ -85,7 +118,7 @@ public interface HistorySyncTaskMapper extends BaseMapper<HistorySyncTask> {
                   WHERE task_id = #{taskId} AND status <> 'SUCCESS'
               )
             """)
-    int requestResume(@Param("taskId") long taskId);
+    int requestRetry(@Param("taskId") long taskId);
 
     /**
      * 把卡死的活动任务（等待中/同步中/正在取消但没有工作线程在跑）先落为失败，

@@ -276,6 +276,15 @@ public class PaperInvestmentController {
         return R.ok(historySyncTaskService.resume(id, status, keyword, page, pageSize));
     }
 
+    @PutMapping("/history-sync/{id}/retry")
+    public R<HistorySyncTaskResponse> retryHistorySyncTask(@PathVariable long id,
+                                                          @RequestParam(required = false) String status,
+                                                          @RequestParam(required = false) String keyword,
+                                                          @RequestParam(defaultValue = "1") int page,
+                                                          @RequestParam(defaultValue = "10") int pageSize) {
+        return R.ok(historySyncTaskService.retry(id, status, keyword, page, pageSize));
+    }
+
     @PutMapping("/history-sync/{id}/force-resume")
     public R<HistorySyncTaskResponse> forceResumeHistorySyncTask(@PathVariable long id,
                                                                 @RequestParam(required = false) String status,
