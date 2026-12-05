@@ -466,7 +466,7 @@
                 <div class="retrieval-settings">
                   <div class="retrieval-settings-group">决策</div>
                   <span title="按问题意图选择召回通道、动态放大召回池并跳过寒暄检索；固定混合=不做意图判定，固定走向量+关键词（+改写/精确）">检索决策</span>
-                  <el-select v-model="retrievalStrategyMode" size="small" aria-label="检索决策">
+                  <el-select :teleported="false" v-model="retrievalStrategyMode" size="small" aria-label="检索决策">
                     <el-option
                       v-for="option in retrievalStrategyOptions"
                       :key="option"
@@ -475,7 +475,7 @@
                     />
                   </el-select>
                   <span title="自动=按问题词面信号识别意图；手动指定后本次直接按该意图选通道、权重与召回池，指定「寒暄/元问题」会跳过检索">召回意图</span>
-                  <el-select v-model="retrievalIntent" size="small" aria-label="召回意图">
+                  <el-select :teleported="false" v-model="retrievalIntent" size="small" aria-label="召回意图">
                     <el-option
                       v-for="option in retrievalIntentOptions"
                       :key="option"
@@ -485,7 +485,7 @@
                   </el-select>
                   <div class="retrieval-settings-group">召回</div>
                   <span title="参与加权 RRF 融合的召回通道；按意图=由决策层按问题选择，向量路始终启用作为兜底">召回通道</span>
-                  <el-select v-model="recallRoutePreset" size="small" aria-label="召回通道">
+                  <el-select :teleported="false" v-model="recallRoutePreset" size="small" aria-label="召回通道">
                     <el-option
                       v-for="preset in recallRoutePresetKeys"
                       :key="preset"
@@ -494,16 +494,16 @@
                     />
                   </el-select>
                   <span>召回 TOP K</span>
-                  <el-select v-model="recallTopK" size="small" aria-label="召回 TOP K">
+                  <el-select :teleported="false" v-model="recallTopK" size="small" aria-label="召回 TOP K">
                     <el-option v-for="count in recallOptions" :key="count" :label="`${count} 条`" :value="count" />
                   </el-select>
                   <div class="retrieval-settings-group">融合与过滤</div>
                   <span title="同一来源文档最多保留的 chunk 数，避免单篇长文档挤占返回名额">单文档上限</span>
-                  <el-select v-model="maxChunksPerDocument" size="small" aria-label="单文档上限">
+                  <el-select :teleported="false" v-model="maxChunksPerDocument" size="small" aria-label="单文档上限">
                     <el-option v-for="count in maxChunksOptions" :key="count" :label="`${count} 条`" :value="count" />
                   </el-select>
                   <span title="低于该相关性评分的资料不会进入回答上下文；自动=使用服务端 app.ai.retrieval 配置的阈值，不过滤=关闭该门控">相关性阈值</span>
-                  <el-select v-model="relevanceThreshold" size="small" aria-label="相关性阈值">
+                  <el-select :teleported="false" v-model="relevanceThreshold" size="small" aria-label="相关性阈值">
                     <el-option
                       v-for="option in relevanceThresholdOptions"
                       :key="String(option)"
@@ -513,7 +513,7 @@
                   </el-select>
                   <div class="retrieval-settings-group">输出</div>
                   <span title="最终交给大模型的来源条数；召回 TOP K 是候选池大小，这里决定取前几条">返回数量</span>
-                  <el-select v-model="topK" size="small" aria-label="返回数量">
+                  <el-select :teleported="false" v-model="topK" size="small" aria-label="返回数量">
                     <el-option v-for="count in returnOptions" :key="count" :label="`${count} 条`" :value="count" />
                   </el-select>
                 </div>
