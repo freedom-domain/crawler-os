@@ -193,14 +193,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Delete, Edit, Star } from '@element-plus/icons-vue'
+import { CopyDocument, Delete, Edit, Star } from '@element-plus/icons-vue'
 import {
   createChatModel, deleteChatModel, discoverChatModels, getChatModelApiKey, getChatModelPage, updateChatModel,
   updateChatModelApiKey, getModelProviders
 } from '@/api'
 import TableRowActions, { type TableRowAction } from '@/components/TableRowActions.vue'
 import {
-  CHAT_PROVIDER_TYPES, providerOptionLabel, providerTypeLabel, type ModelProvider
+  CHAT_PROVIDER_TYPES, providerOptionLabel, providerTypeLabel, uniqueCopyName, type ModelProvider
 } from '@/utils/modelProviders'
 
 defineProps<{ embedded?: boolean }>()
@@ -267,6 +267,7 @@ const rowActions = (model: ChatModel): TableRowAction[] => [
     disabled: model.defaultModel || settingDefaultId.value !== null
   },
   { command: 'edit', label: '编辑', icon: Edit },
+  { command: 'copy', label: '复制', icon: CopyDocument },
   { command: 'delete', label: '删除', icon: Delete, danger: true }
 ]
 const rules: FormRules = {
@@ -336,6 +337,22 @@ const openEdit = (model: ChatModel) => {
   apiKeyConfigured.value = model.apiKeyConfigured
   availableModels.value = []
   Object.assign(form, { ...model, providerId: model.providerId || '', apiKey: '', clearApiKey: false })
+  dialogVisible.value = true
+}
+
+const openCopy = (model: ChatModel) => {
+  editingId.value = null
+  apiKeyConfigured.value = false
+  availableModels.value = []
+  Object.assign(form, {
+    name: uniqueCopyName(model.name, models.value.map(item => item.name)),
+    providerId: model.providerId || '',
+    chatModel: model.chatModel,
+    contextLength: model.contextLength,
+    defaultModel: false,
+    apiKey: '',
+    clearApiKey: false
+  })
   dialogVisible.value = true
 }
 
@@ -432,6 +449,7 @@ const setDefaultModel = async (model: ChatModel) => {
 
 const handleRowAction = (command: string, model: ChatModel) => {
   if (command === 'edit') openEdit(model)
+  else if (command === 'copy') openCopy(model)
   else if (command === 'delete') void removeModel(model)
   else if (command === 'set-default') void setDefaultModel(model)
 }

@@ -44,3 +44,27 @@ export const exactProviderId = (id: unknown): string => {
   if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) return String(id)
   throw new Error('供应商 ID 精度无效，请刷新页面后重试')
 }
+
+/**
+ * 复制配置时的默认名称：「<源名称> 副本」，与已占用名称冲突时自动追加序号（副本 2、副本 3…）。
+ * 名称上限 128 字符，源名称过长时先截断再拼接后缀，保证不超过上限。
+ * 仅对当前已加载列表去重，最终唯一性仍由后端校验兜底。
+ */
+export const uniqueCopyName = (sourceName: string, takenNames: Iterable<string>): string => {
+  const taken = new Set(takenNames)
+  const suffix = ' 副本'
+  const stem = sourceName.length > 128 - suffix.length
+    ? sourceName.slice(0, 128 - suffix.length)
+    : sourceName
+  const base = `${stem}${suffix}`
+  if (!taken.has(base)) return base
+  for (let index = 2; index < 100; index += 1) {
+    const numbered = `${suffix} ${index}`
+    const trimmed = stem.length + numbered.length > 128
+      ? stem.slice(0, 128 - numbered.length)
+      : stem
+    const candidate = `${trimmed}${numbered}`
+    if (!taken.has(candidate)) return candidate
+  }
+  return base
+}

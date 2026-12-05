@@ -194,14 +194,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Delete, Edit } from '@element-plus/icons-vue'
+import { CopyDocument, Delete, Edit } from '@element-plus/icons-vue'
 import {
   createVectorModel, deleteVectorModel, discoverVectorModels, getVectorModelApiKey,
   getVectorModelPage, updateVectorModel, updateVectorModelApiKey, getModelProviders
 } from '@/api'
 import TableRowActions, { type TableRowAction } from '@/components/TableRowActions.vue'
 import {
-  VECTOR_PROVIDER_TYPES, providerOptionLabel, providerTypeLabel, type ModelProvider
+  VECTOR_PROVIDER_TYPES, providerOptionLabel, providerTypeLabel, uniqueCopyName, type ModelProvider
 } from '@/utils/modelProviders'
 
 defineProps<{ embedded?: boolean }>()
@@ -263,6 +263,7 @@ const modelOptions = computed(() => {
 })
 const rowActions: TableRowAction[] = [
   { command: 'edit', label: '编辑', icon: Edit },
+  { command: 'copy', label: '复制', icon: CopyDocument },
   { command: 'delete', label: '删除', icon: Delete, danger: true }
 ]
 const rules: FormRules = {
@@ -313,6 +314,23 @@ const openEdit = (model: VectorModel) => {
   availableModels.value = []
   Object.assign(form, {
     name: model.name,
+    providerId: model.providerId || '',
+    embeddingModel: model.embeddingModel,
+    apiKey: '',
+    clearApiKey: false,
+    dimensions: model.dimensions,
+    topK: model.topK,
+    maxTokens: model.maxTokens ?? undefined
+  })
+  dialogVisible.value = true
+}
+
+const openCopy = (model: VectorModel) => {
+  editingId.value = null
+  apiKeyConfigured.value = false
+  availableModels.value = []
+  Object.assign(form, {
+    name: uniqueCopyName(model.name, models.value.map(item => item.name)),
     providerId: model.providerId || '',
     embeddingModel: model.embeddingModel,
     apiKey: '',
@@ -409,6 +427,7 @@ const removeModel = async (model: VectorModel) => {
 
 const handleRowAction = (command: string, model: VectorModel) => {
   if (command === 'edit') openEdit(model)
+  else if (command === 'copy') openCopy(model)
   else if (command === 'delete') void removeModel(model)
 }
 

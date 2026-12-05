@@ -164,7 +164,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Delete, Edit } from '@element-plus/icons-vue'
+import { CopyDocument, Delete, Edit } from '@element-plus/icons-vue'
 import {
   createModelProvider,
   deleteModelProvider,
@@ -174,7 +174,7 @@ import {
   updateModelProviderApiKey
 } from '@/api'
 import TableRowActions, { type TableRowAction } from '@/components/TableRowActions.vue'
-import { exactProviderId, providerTypeLabel, providerTypeOptions, type ModelProvider } from '@/utils/modelProviders'
+import { exactProviderId, providerTypeLabel, providerTypeOptions, uniqueCopyName, type ModelProvider } from '@/utils/modelProviders'
 
 defineProps<{ embedded?: boolean }>()
 
@@ -208,6 +208,7 @@ const editingApiKeyProvider = ref<ModelProvider | null>(null)
 
 const rowActions: TableRowAction[] = [
   { command: 'edit', label: '编辑', icon: Edit },
+  { command: 'copy', label: '复制', icon: CopyDocument },
   { command: 'delete', label: '删除', icon: Delete, danger: true }
 ]
 
@@ -290,6 +291,20 @@ const openEdit = (provider: ModelProvider) => {
   dialogVisible.value = true
 }
 
+const openCopy = (provider: ModelProvider) => {
+  editingId.value = null
+  apiKeyConfigured.value = false
+  Object.assign(form, {
+    name: uniqueCopyName(provider.name, providers.value.map(item => item.name)),
+    providerType: provider.providerType,
+    baseUrl: provider.baseUrl,
+    apiKey: '',
+    clearApiKey: false,
+    remark: provider.remark || ''
+  })
+  dialogVisible.value = true
+}
+
 const resetForm = () => {
   formRef.value?.clearValidate()
   Object.assign(form, emptyProvider())
@@ -335,6 +350,7 @@ const removeProvider = async (provider: ModelProvider) => {
 
 const handleRowAction = (command: string, provider: ModelProvider) => {
   if (command === 'edit') openEdit(provider)
+  else if (command === 'copy') openCopy(provider)
   else if (command === 'delete') void removeProvider(provider)
 }
 
