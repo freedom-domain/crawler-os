@@ -213,6 +213,20 @@
           >
             <span>{{ conversation.title }}</span>
           </el-tooltip>
+          <span
+            class="mobile-conversation-delete"
+            role="button"
+            tabindex="0"
+            title="删除对话"
+            aria-label="删除对话"
+            @click.stop="deleteConversation(conversation.id)"
+            @keydown.enter.stop="deleteConversation(conversation.id)"
+            @keydown.space.prevent.stop="deleteConversation(conversation.id)"
+            >
+              <svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.6 2.6l6.8 6.8M9.4 2.6L2.6 9.4" />
+              </svg>
+            </span>
         </button>
       </div>
 
@@ -2962,10 +2976,12 @@ onActivated(() => {
     white-space: nowrap;
   }
   .mobile-new-chat .el-icon { margin-right: 3px; }
-  .mobile-conversations { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; border-bottom: 1px solid var(--chrome-line); scrollbar-width: none; }
+  .mobile-conversations { display: flex; gap: 6px; overflow-x: auto; padding: 10px 14px 8px; border-bottom: 1px solid var(--chrome-line); scrollbar-width: none; }
   .mobile-conversations::-webkit-scrollbar { display: none; }
-  .mobile-conversation { max-width: 150px; flex: 0 0 auto; overflow: hidden; padding: 6px 10px; border: 1px solid var(--chrome-line); border-radius: 16px; background: var(--surface); color: var(--ink-700); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-  .mobile-conversation :deep(.el-tooltip), .mobile-conversation :deep(.el-tooltip__trigger) { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-conversation { position: relative; display: inline-flex; align-items: center; max-width: 150px; flex: 0 0 auto; padding: 6px 16px; border: 1px solid var(--chrome-line); border-radius: 16px; background: var(--surface); color: var(--ink-700); font-size: 10px; cursor: pointer; }
+  .mobile-conversation :deep(.el-tooltip), .mobile-conversation :deep(.el-tooltip__trigger) { display: block; flex: 1; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-conversation-delete { position: absolute; z-index: 1; top: -4px; right: -4px; display: grid; width: 14px; height: 14px; place-items: center; border-radius: 50%; background: var(--chrome-hover); box-shadow: var(--shadow-soft); color: var(--ink-700); cursor: pointer; transition: background .16s, color .16s; }
+  .mobile-conversation-delete:hover, .mobile-conversation-delete:focus-visible { background: var(--ctx-danger-bg); color: var(--ctx-danger-ink); }
   .mobile-conversation.is-active { border-color: var(--teal); background: var(--tint); color: var(--teal-ink); }
   .composer-toolbar { gap: 6px; }
   .send-tools { gap: 6px; }
