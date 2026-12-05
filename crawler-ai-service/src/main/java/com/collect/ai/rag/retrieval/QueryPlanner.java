@@ -45,6 +45,14 @@ public final class QueryPlanner {
             "它", "他们", "这个", "那个", "这些", "那些", "上面", "刚才", "刚刚", "前面说的",
             "继续", "还有呢", "然后呢", "再说说", "别的呢", "其他呢");
 
+    // 英文线索词用词边界正则匹配，避免子串误命中（playlist 含 list、compare 含 pare 等）
+    private static final Pattern ENUMERATION_CUES_EN = Pattern.compile(
+            "(?i)\\b(?:list|enumerate|all of|what are the|which of the|difference between|differences between"
+                    + "|compare|comparison|summarize|summary of|ranking|overview of)\\b");
+    private static final Pattern DEFINITION_CUES_EN = Pattern.compile(
+            "(?i)\\b(?:what is|what are|meaning of|definition of|how does|how do|why is|why do"
+                    + "|explain|describe|introduction to|principle of)\\b");
+
     /** 整体匹配才算寒暄/元问题，避免“你好，请问 xxx”这类带真实问题的句子被跳过检索 */
     private static final Pattern CHITCHAT = Pattern.compile(
             "(?i)^(?:你好|您好|哈喽|嗨|hi|hello|hey|hello?\\?|早上好|上午好|下午好|晚上好|在吗|在么"
@@ -65,13 +73,17 @@ public final class QueryPlanner {
         boolean codeLike = CODE_LIKE_QUERY.matcher(text).find();
         boolean chitchat = text.length() <= CHITCHAT_MAX_CHARS
                 && CHITCHAT.matcher(normalizeForMatch(text)).matches();
+        boolean enumeration = containsAny(normalized, ENUMERATION_CUES)
+                || ENUMERATION_CUES_EN.matcher(text).find();
+        boolean definition = containsAny(normalized, DEFINITION_CUES)
+                || DEFINITION_CUES_EN.matcher(text).find();
         return new QuerySignals(
                 text.length(),
                 phrases,
                 identifiers,
                 codeLike,
-                containsAny(normalized, ENUMERATION_CUES),
-                containsAny(normalized, DEFINITION_CUES),
+                enumeration,
+                definition,
                 chitchat,
                 containsAny(normalized, ANAPHORA_CUES));
     }

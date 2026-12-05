@@ -78,6 +78,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -111,6 +112,11 @@ public class RagService {
     private static final Duration REWRITE_TIMEOUT = Duration.ofSeconds(10);
     /** 改写上下文单条历史消息最大字符数，防止长回答撑大上下文或超出模型 num_ctx */
     private static final int REWRITE_HISTORY_MSG_MAX_CHARS = 500;
+
+    /** auto 模式确认索引不支持 knn 后的回退窗口：期内该索引直接走 script_score，到期后重试 knn */
+    private static final long KNN_FALLBACK_RETRY_MILLIS = 5 * 60 * 1000L;
+    /** 确认不支持 knn 的向量索引：key=索引/向量字段，value=可重试 knn 的时间戳 */
+    private final Map<String, Long> knnUnsupportedUntil = new ConcurrentHashMap<>();
 
     private record StreamingChatResult(
             String answer, long waitDurationMs, Long thinkingDurationMs, long generationDurationMs) {
@@ -2178,7 +2184,8 @@ public class RagService {
                             (id, score) -> bestDenseByDocument.merge(id, score, Math::max));
                     candidateCount += result.candidateCount();
                     reranked = reranked || result.reranked();
-                    recallPoolSize = result.recallPoolSize();
+                    // 各知识库向量模型 topK 不同时召回池可能不同，轨迹记录实际用到的最大值
+                    recallPoolSize = Math.max(recallPoolSize, result.recallPoolSize());
                 }
                 semanticQueries = rewriteFuture.join();
             } finally {
@@ -3000,6 +3007,29 @@ public class RagService {
                 ? sanitized : sanitized.substring(0, maxLength);
     }
 
+    /** 召回结果日志：单条召回分块摘要，分块 ID（缺失时用文档 ID）|截断标题|分数（向量路优先用 cosine） */
+    private static String describeRecalledChunk(RagDtos.SourceReference ref) {
+        String chunk = ref.getChunkId() == null || ref.getChunkId().isBlank() ? ref.getId() : ref.getChunkId();
+        double score = ref.getDenseScore() != null ? ref.getDenseScore() : ref.getScore();
+        return chunk + "|" + safeLogValue(ref.getTitle(), 40) + "|" + Math.round(score * 1000) / 1000.0;
+    }
+
+    /** 召回融合结果日志：融合分块摘要，分块 ID|截断标题|RRF 分|命中召回路（跨路命中已合并） */
+    private static String describeFusedChunk(RagDtos.SourceReference ref) {
+        String chunk = ref.getChunkId() == null || ref.getChunkId().isBlank() ? ref.getId() : ref.getChunkId();
+        String routes = ref.getRecallRoutes() == null ? "" : String.join("+", ref.getRecallRoutes());
+        return chunk + "|" + safeLogValue(ref.getTitle(), 40) + "|rrf="
+                + Math.round(ref.getScore() * 10000) / 10000.0 + "|routes=[" + routes + "]";
+    }
+
+    /** 重排结果日志：单条重排分块摘要，分块 ID|截断标题|重排分 */
+    private static String describeRerankedChunk(RagDtos.SourceReference ref) {
+        String chunk = ref.getChunkId() == null || ref.getChunkId().isBlank() ? ref.getId() : ref.getChunkId();
+        Double rerankScore = ref.getRerankScore();
+        return chunk + "|" + safeLogValue(ref.getTitle(), 40) + "|rerank="
+                + (rerankScore == null ? "-" : Math.round(rerankScore * 10000) / 10000.0);
+    }
+
     private static List<String> summarizeMessages(JsonNode messages) {
         List<String> summary = new ArrayList<>();
         if (!messages.isArray()) {
@@ -3159,20 +3189,15 @@ public class RagService {
         return ref;
     }
 
-    /** 向量召回：cosine 相似度 script_score 检索，size = 召回池；不做跨路去重（由 RRF/最终去重处理） */
+    /**
+     * 向量召回：优先 ES 原生 knn（HNSW 近似最近邻 + 前置过滤 + 量化重打分），size = 召回池；
+     * 不做跨路去重（由 RRF/最终去重处理）。auto 模式下索引向量字段未启用 knn 索引（400）时
+     * 本次回退 script_score 暴力扫描并缓存该索引的结论，避免每次查询都付出重试开销；
+     * knn 与 script_score 的分数统一换算成同一口径，denseScore 与相关性门控语义不变。
+     */
     private List<RagDtos.SourceReference> searchVectorCandidates(String vectorIndex, String vectorField,
             List<Double> queryVector, int dimensions, int size, RecallRoute route,
             AiKnowledgeBase knowledgeBase, ObjectNode spiderFilter) throws Exception {
-        ObjectNode script = objectMapper.createObjectNode();
-        script.put("source",
-                "cosineSimilarity(params.query_vector, '" + vectorField + "') + 1.0");
-        script.set("params", objectMapper.createObjectNode()
-                .set("query_vector", objectMapper.valueToTree(queryVector)));
-        ObjectNode scriptScore = objectMapper.createObjectNode();
-        ObjectNode body = objectMapper.createObjectNode();
-        body.put("size", size);
-        body.set("_source", objectMapper.valueToTree(List.of(
-                "doc_id", "chunk_id", "title", "heading", "content", "parent_text", "url", "spiderName")));
         ObjectNode searchFilter = spiderFilter;
         if (knowledgeBase != null) {
             ObjectNode knowledgeBaseFilter = objectMapper.createObjectNode();
@@ -3180,6 +3205,86 @@ public class RagService {
                     .put("knowledgeBaseId", knowledgeBase.getId());
             searchFilter = combineFilters(searchFilter, knowledgeBaseFilter);
         }
+        String mode = retrievalStrategy.getVectorSearchMode();
+        boolean knn = resolveKnnSearchMode(vectorIndex, vectorField, mode);
+        boolean knnForced = "knn".equalsIgnoreCase(mode);
+        ObjectNode body = buildVectorSearchBody(vectorField, queryVector, size, searchFilter, knn);
+        logVectorSearchRequest(vectorIndex, vectorField, dimensions, size, knowledgeBase, knn, body);
+        long searchStartNanos = System.nanoTime();
+        HttpResponse<String> search = elasticsearchRequest("POST",
+                "/" + vectorIndex + "/_search", toJson(body));
+        if (knn && !knnForced && search.statusCode() == 400) {
+            knnUnsupportedUntil.put(knnCacheKey(vectorIndex, vectorField),
+                    System.currentTimeMillis() + KNN_FALLBACK_RETRY_MILLIS);
+            log.warn("knn 检索被拒绝（向量字段可能未启用 knn 索引），本次回退 script_score 暴力检索并缓存结论: "
+                    + "index={}, field={}, response={}",
+                    safeLogValue(vectorIndex, 128), vectorField, safeLogValue(search.body(), 200));
+            knn = false;
+            body = buildVectorSearchBody(vectorField, queryVector, size, searchFilter, false);
+            logVectorSearchRequest(vectorIndex, vectorField, dimensions, size, knowledgeBase, false, body);
+            search = elasticsearchRequest("POST", "/" + vectorIndex + "/_search", toJson(body));
+        }
+        if (search.statusCode() >= 300) {
+            throw new IllegalStateException("RAG 向量检索失败: " + search.statusCode()
+                    + " " + search.body());
+        }
+        JsonNode root = objectMapper.readTree(search.body());
+        log.info("向量索引检索请求完成: index={}, searchMode={}, status={}, returned={}, elapsedMs={}",
+                safeLogValue(vectorIndex, 128), knn ? "knn" : "script_score", search.statusCode(),
+                root.path("hits").path("hits").size(),
+                Duration.ofNanos(System.nanoTime() - searchStartNanos).toMillis());
+        List<RagDtos.SourceReference> refs = new ArrayList<>();
+        for (JsonNode hit : root.path("hits").path("hits")) {
+            // knn 分数 = (1 + cosine) / 2，script_score = cosine + 1.0：统一换算成 script 口径，
+            // toSourceReference 中 denseScore = score - 1.0 的还原逻辑在两种模式下保持一致
+            double score = hit.path("_score").asDouble(0);
+            refs.add(toSourceReference(hit.path("_source"), knowledgeBase,
+                    knn ? score * 2.0 : score, route));
+        }
+        return refs;
+    }
+
+    /** 向量召回查询模式：knn=始终走 knn（错误直接上抛）；script=始终暴力扫描；auto=优先 knn，回退缓存窗口内跳过 */
+    private boolean resolveKnnSearchMode(String vectorIndex, String vectorField, String mode) {
+        if ("script".equalsIgnoreCase(mode)) return false;
+        if ("knn".equalsIgnoreCase(mode)) return true;
+        Long blockedUntil = knnUnsupportedUntil.get(knnCacheKey(vectorIndex, vectorField));
+        return blockedUntil == null || blockedUntil <= System.currentTimeMillis();
+    }
+
+    private String knnCacheKey(String vectorIndex, String vectorField) {
+        return vectorIndex + "/" + vectorField;
+    }
+
+    /** 构建向量检索请求体：knn（HNSW + 前置过滤 + 量化重打分）或 script_score 暴力扫描 */
+    private ObjectNode buildVectorSearchBody(String vectorField, List<Double> queryVector, int size,
+            ObjectNode searchFilter, boolean knn) {
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("size", size);
+        body.set("_source", objectMapper.valueToTree(List.of(
+                "doc_id", "chunk_id", "title", "heading", "content", "parent_text", "url", "spiderName")));
+        ObjectNode query = body.putObject("query");
+        if (knn) {
+            ObjectNode knnQuery = query.putObject("knn");
+            knnQuery.put("field", vectorField);
+            knnQuery.set("query_vector", objectMapper.valueToTree(queryVector));
+            knnQuery.put("k", size);
+            // 候选池：前置过滤下 ES 保证范围内有 num_candidates 条匹配文档参与排序；上限为 ES knn 的约束
+            knnQuery.put("num_candidates", Math.min(Math.max(size * 5, 100), 10000));
+            // 前置过滤：在 HNSW 遍历过程中应用，保证 top-k 仍限定在知识库/爬虫范围内
+            if (searchFilter != null) {
+                knnQuery.set("filter", searchFilter);
+            }
+            // int8 量化索引用原始向量重打分提升精度；非量化索引会忽略该参数
+            knnQuery.putObject("rescore_vector").put("oversample", 2.0);
+            return body;
+        }
+        ObjectNode script = objectMapper.createObjectNode();
+        script.put("source",
+                "cosineSimilarity(params.query_vector, '" + vectorField + "') + 1.0");
+        script.set("params", objectMapper.createObjectNode()
+                .set("query_vector", objectMapper.valueToTree(queryVector)));
+        ObjectNode scriptScore = query.putObject("script_score");
         if (searchFilter != null) {
             ObjectNode boolQuery = objectMapper.createObjectNode();
             boolQuery.set("filter", objectMapper.createArrayNode().add(searchFilter));
@@ -3191,38 +3296,31 @@ public class RagService {
                     .set("match_all", objectMapper.createObjectNode()));
         }
         scriptScore.set("script", script);
-        ObjectNode query = objectMapper.createObjectNode();
-        query.set("script_score", scriptScore);
-        body.set("query", query);
+        return body;
+    }
+
+    /** 记录向量检索请求日志：查询向量体积大，以维度数占位后再输出 */
+    private void logVectorSearchRequest(String vectorIndex, String vectorField, int dimensions,
+            int size, AiKnowledgeBase knowledgeBase, boolean knn, ObjectNode body) {
         ObjectNode logBody = body.deepCopy();
-        JsonNode logParams = logBody.at("/query/script_score/script/params");
-        if (!(logParams instanceof ObjectNode params)) {
+        JsonNode knnQuery = logBody.at("/query/knn");
+        if (knnQuery instanceof ObjectNode knnNode) {
+            knnNode.put("query_vector", "[omitted; dimensions="
+                    + knnNode.path("query_vector").size() + "]");
+        }
+        JsonNode scriptParams = logBody.at("/query/script_score/script/params");
+        if (scriptParams instanceof ObjectNode params) {
+            params.put("query_vector", "[omitted; dimensions="
+                    + params.path("query_vector").size() + "]");
+        }
+        if (!knnQuery.isObject() && !scriptParams.isObject()) {
             throw new IllegalStateException("向量检索请求参数结构无效");
         }
-        params.put("query_vector", "[omitted; dimensions=" + queryVector.size() + "]");
         log.info("发送向量索引检索请求: method=POST, index={}, vectorField={}, dimensions={}, "
-                        + "candidateCount={}, knowledgeBaseId={}, body={}",
-                safeLogValue(vectorIndex, 128), vectorField, dimensions,
-                size, knowledgeBase == null ? null : knowledgeBase.getId(),
+                        + "candidateCount={}, searchMode={}, knowledgeBaseId={}, body={}",
+                safeLogValue(vectorIndex, 128), vectorField, dimensions, size,
+                knn ? "knn" : "script_score", knowledgeBase == null ? null : knowledgeBase.getId(),
                 toJson(logBody));
-        long searchStartNanos = System.nanoTime();
-        HttpResponse<String> search = elasticsearchRequest("POST",
-                "/" + vectorIndex + "/_search", toJson(body));
-        if (search.statusCode() >= 300) {
-            throw new IllegalStateException("RAG 向量检索失败: " + search.statusCode()
-                    + " " + search.body());
-        }
-        JsonNode root = objectMapper.readTree(search.body());
-        log.info("向量索引检索请求完成: index={}, status={}, returned={}, elapsedMs={}",
-                safeLogValue(vectorIndex, 128), search.statusCode(),
-                root.path("hits").path("hits").size(),
-                Duration.ofNanos(System.nanoTime() - searchStartNanos).toMillis());
-        List<RagDtos.SourceReference> refs = new ArrayList<>();
-        for (JsonNode hit : root.path("hits").path("hits")) {
-            refs.add(toSourceReference(hit.path("_source"), knowledgeBase,
-                    hit.path("_score").asDouble(0), route));
-        }
-        return refs;
     }
 
     /**
@@ -3484,7 +3582,8 @@ public class RagService {
 
     /**
      * 按预算裁剪进入上下文的分块：按相关性顺序累加，超预算的靠后分块不注入；
-     * 至少保留最相关的一条（即使超预算），保证回答有依据。返回值同时用于 [n] 引用编号，
+     * 最相关的一条必须保留，单独超预算时截断其正文以压进预算，避免上下文超出预算
+     * 导致模型侧报错。返回值同时用于 [n] 引用编号，
      * 因此引用编号与实际注入模型的资料严格一致。
      */
     static List<RagDtos.SourceReference> fitContextBudget(List<RagDtos.SourceReference> ranked, int budgetChars) {
@@ -3493,11 +3592,25 @@ public class RagService {
         int used = 0;
         for (RagDtos.SourceReference ref : ranked) {
             int cost = contextEntryChars(ref);
+            if (kept.isEmpty() && cost > budgetChars) {
+                log.warn("检索分块单独超出上下文字符预算，截断正文: budgetChars={}, entryChars={}",
+                        budgetChars, cost);
+                truncateSnippetToBudget(ref, budgetChars - (cost - textLength(ref.getSnippet())));
+                cost = contextEntryChars(ref);
+            }
             if (!kept.isEmpty() && used + cost > budgetChars) break;
             kept.add(ref);
             used += cost;
         }
         return kept;
+    }
+
+    /** 截断首块正文使整条进入预算，以省略号提示内容缺失；预算小到放不下任何内容时保持原样 */
+    private static void truncateSnippetToBudget(RagDtos.SourceReference ref, int snippetBudget) {
+        if (ref.getSnippet() == null) return;
+        int max = snippetBudget - 1; // 省略号占一个字符
+        if (max < 1 || ref.getSnippet().length() <= max) return;
+        ref.setSnippet(ref.getSnippet().substring(0, max) + "…");
     }
 
     private static int contextEntryChars(RagDtos.SourceReference ref) {
@@ -4148,15 +4261,19 @@ public class RagService {
                 // 多路召回列表：原始向量 + 各语义变体向量 + 关键词 + 结构化精确匹配，联合加权 RRF 融合
                 List<List<RagDtos.SourceReference>> recallLists = new ArrayList<>();
                 List<Double> fusionWeights = new ArrayList<>();
+                // 与 recallLists 下标对齐，记录每一路的召回路，供逐路召回结果日志使用
+                List<RecallRoute> recallRouteLabels = new ArrayList<>();
                 recallLists.add(searchVectorCandidates(vectorIndex, vectorField,
                         queryVector, dimensions, resultRecallPoolSize, RecallRoute.VECTOR, knowledgeBase, filter));
                 fusionWeights.add(plan.weightOf(RecallRoute.VECTOR));
+                recallRouteLabels.add(RecallRoute.VECTOR);
                 for (List<Double> semanticVector : semanticVectors) {
                     try {
                         recallLists.add(searchVectorCandidates(vectorIndex, vectorField,
                                 semanticVector, dimensions, resultRecallPoolSize, RecallRoute.SEMANTIC,
                                 knowledgeBase, filter));
                         fusionWeights.add(plan.weightOf(RecallRoute.SEMANTIC));
+                        recallRouteLabels.add(RecallRoute.SEMANTIC);
                     } catch (Exception e) {
                         log.warn("语义召回向量检索失败，跳过该变体: index={}, error={}",
                                 safeLogValue(vectorIndex, 128), e.getMessage());
@@ -4168,6 +4285,7 @@ public class RagService {
                             vectorIndex, request.getQuestion(), resultRecallPoolSize, RecallRoute.KEYWORD,
                             knowledgeBase, filter));
                     fusionWeights.add(plan.weightOf(RecallRoute.KEYWORD));
+                    recallRouteLabels.add(RecallRoute.KEYWORD);
                 }
                 // 结构化/精确召回：引号短语、编号、URL、文件名等信号做短语级精确匹配
                 if (plan.uses(RecallRoute.STRUCTURED)) {
@@ -4178,6 +4296,7 @@ public class RagService {
                     if (!structuredHits.isEmpty()) {
                         recallLists.add(structuredHits);
                         fusionWeights.add(plan.weightOf(RecallRoute.STRUCTURED));
+                        recallRouteLabels.add(RecallRoute.STRUCTURED);
                     }
                 }
                 // 记录各文档的最佳向量相似度，供无重排路径的相关性门控兜底
@@ -4188,9 +4307,26 @@ public class RagService {
                         }
                     }
                 }
+                // 召回结果日志：逐路记录召回的分块（条数 + 分块 ID|标题|分数），便于排查召回质量与各路的贡献
+                for (int listIndex = 0; listIndex < recallLists.size(); listIndex++) {
+                    List<RagDtos.SourceReference> recallList = recallLists.get(listIndex);
+                    log.info("知识库召回结果: knowledgeBaseId={}, route={}, count={}, items=[{}]",
+                            knowledgeBase == null ? null : knowledgeBase.getId(),
+                            recallRouteLabels.get(listIndex).getCode(),
+                            recallList.size(),
+                            String.join(", ", recallList.stream()
+                                    .map(RagService::describeRecalledChunk).toList()));
+                }
                 List<RagDtos.SourceReference> fused = fuseRrfCandidates(
                         recallLists, fusionWeights, effectiveMaxChunksPerDocument);
                 resultCandidateCount += fused.size();
+                // 召回融合结果日志：记录 RRF 融合后的候选、分数与命中召回路，便于排查排序与融合效果
+                List<RagDtos.SourceReference> fusedForLog = fused.size() > 50 ? fused.subList(0, 50) : fused;
+                log.info("知识库召回融合: knowledgeBaseId={}, candidateCount={}, items=[{}]",
+                        knowledgeBase == null ? null : knowledgeBase.getId(),
+                        fused.size(),
+                        String.join(", ", fusedForLog.stream()
+                                .map(RagService::describeFusedChunk).toList()));
                 if (rerankModel != null && !fused.isEmpty()) {
                     // 重排输入瘦身：按 RRF 顺序取前 N 条并用短文本（标题 + 摘要开头），
                     // 避免 2000 字父块撑大 payload 拖慢重排；完整父块仅用于最终上下文组装
@@ -4213,6 +4349,13 @@ public class RagService {
                             candidate.setRerankScore(result.score());
                             resultSources.add(candidate);
                         }
+                        // 重排结果日志：记录重排模型返回的候选与重排分（已按相关度排序），便于排查重排效果
+                        log.info("知识库重排结果: knowledgeBaseId={}, rerankModel={}, count={}, items=[{}]",
+                                knowledgeBase == null ? null : knowledgeBase.getId(),
+                                rerankModel.getName(),
+                                resultSources.size(),
+                                String.join(", ", resultSources.stream()
+                                        .map(RagService::describeRerankedChunk).toList()));
                         // 仅在确实拿到重排分时标记，避免多知识库场景下用重排阈值过滤未重排路的结果
                         resultReranked = resultReranked || !ranked.isEmpty();
                     } catch (Exception e) {

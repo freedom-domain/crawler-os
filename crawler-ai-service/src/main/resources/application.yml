@@ -81,6 +81,9 @@ app:
       # 上下文字符预算；0=按聊天模型上下文窗口扣除对话历史后估算
       max-context-chars: 0
       min-context-chars: 2500
+      # 向量召回查询模式：auto=优先 ES 原生 knn（HNSW），索引向量字段未启用 knn 索引时自动回退
+      # script_score 暴力扫描并缓存该索引的结论；也可固定为 knn 或 script
+      vector-search-mode: auto
 
 logging:
   level:

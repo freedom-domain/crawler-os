@@ -52,4 +52,7 @@ public class RetrievalStrategyProperties {
 
     /** 上下文字符预算下限，保证至少能放下一条完整分块 */
     private int minContextChars = 2500;
+
+    /** 向量召回查询模式：auto=优先 ES 原生 knn，索引向量字段未启用 knn 索引时自动回退 script_score；knn=始终 knn；script=始终 script_score 暴力扫描 */
+    private String vectorSearchMode = "auto";
 }

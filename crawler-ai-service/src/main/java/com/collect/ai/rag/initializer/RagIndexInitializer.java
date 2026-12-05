@@ -54,7 +54,7 @@ public class RagIndexInitializer {
                         "content":{"type":"text","analyzer":"ik_max_word","search_analyzer":"ik_smart"},
                         "parent_text":{"type":"text","index":false},"url":{"type":"keyword"},"spiderId":{"type":"long"},
                         "spiderName":{"type":"keyword"},"knowledgeBaseId":{"type":"long"},"embedding_model":{"type":"keyword"},"%s":{
-                        "type":"dense_vector","dims":%d}}}}
+                        "type":"dense_vector","dims":%d,"index":true,"similarity":"cosine"}}}}
                         """.formatted(vectorField, dimensions);
                 HttpResponse<String> created = elasticsearchRequest("PUT", "/" + index, body);
                 if (created.statusCode() >= 200 && created.statusCode() < 300) {
@@ -108,7 +108,9 @@ public class RagIndexInitializer {
                 : indexNode.path("mappings");
         JsonNode field = mappingNode.path("properties").path(vectorField);
         if (field.isMissingNode()) {
-            String body = "{\"properties\":{\"%s\":{\"type\":\"dense_vector\",\"dims\":%d}}}"
+            // 新建字段显式启用 knn 索引与 cosine 相似度，检索侧可走 HNSW 而非暴力扫描
+            String body = "{\"properties\":{\"%s\":{\"type\":\"dense_vector\",\"dims\":%d,"
+                    + "\"index\":true,\"similarity\":\"cosine\"}}}"
                     .formatted(vectorField, dimensions);
             HttpResponse<String> updated = elasticsearchRequest("PUT",
                     "/" + index + "/_mapping", body);

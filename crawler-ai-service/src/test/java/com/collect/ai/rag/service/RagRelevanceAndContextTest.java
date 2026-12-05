@@ -159,9 +159,25 @@ class RagRelevanceAndContextTest {
         assertEquals("d0", kept.get(0).getId());
         assertEquals("d1", kept.get(1).getId());
 
-        // 预算不足时仍保留最相关的一条，保证回答有依据
+        // 预算不足时仍保留最相关的一条（正文截断压进预算），保证回答有依据且不超预算
         List<RagDtos.SourceReference> single = RagService.fitContextBudget(ranked, 100);
         assertEquals(1, single.size());
         assertEquals("d0", single.get(0).getId());
+    }
+
+    @Test
+    void fitContextBudgetTruncatesOversizedFirstChunk() {
+        RagDtos.SourceReference huge = ref("d0", "c0", RecallRoute.VECTOR.getCode(), 0.9);
+        huge.setSnippet("字".repeat(3000));
+        RagDtos.SourceReference second = ref("d1", "c1", RecallRoute.VECTOR.getCode(), 0.8);
+        second.setSnippet("字".repeat(100));
+        List<RagDtos.SourceReference> ranked = new ArrayList<>(List.of(huge, second));
+
+        // 预算 200：首块截断压进预算后已用满，第二条放不下不再注入
+        List<RagDtos.SourceReference> kept = RagService.fitContextBudget(ranked, 200);
+        assertEquals(1, kept.size());
+        assertEquals("d0", kept.get(0).getId(), "截断不改变引用主体，[n] 编号仍与 sources 一致");
+        assertTrue(kept.get(0).getSnippet().endsWith("…"), "截断处以省略号提示内容缺失");
+        assertTrue(kept.get(0).getSnippet().length() < 200, "截断后整条进入上下文字符预算");
     }
 }

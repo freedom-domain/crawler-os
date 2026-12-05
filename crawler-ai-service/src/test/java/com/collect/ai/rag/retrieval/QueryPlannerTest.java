@@ -190,4 +190,24 @@ class QueryPlannerTest {
         assertNull(QueryIntent.fromCode("whatever"));
         assertNull(QueryIntent.fromCode(null));
     }
+
+    @Test
+    void englishCuesRouteIntentsWithoutModelCalls() {
+        assertEquals(QueryIntent.AGGREGATE, QueryPlanner.plan(
+                "Please list all the spiders in the system", properties).intent());
+        assertEquals(QueryIntent.AGGREGATE, QueryPlanner.plan(
+                "What are the differences between spider and worker services", properties).intent());
+        assertEquals(QueryIntent.CONCEPT, QueryPlanner.plan(
+                "What is the purpose of the search service", properties).intent());
+    }
+
+    @Test
+    void englishCuesUseWordBoundaries() {
+        // playlist 含 "list"，但词边界不匹配，不应误判为列举
+        QuerySignals signals = QueryPlanner.analyze("Describe the playlist feature");
+        assertFalse(signals.enumerationCue());
+        assertTrue(signals.definitionCue(), "describe 是英文释义线索词");
+        assertEquals(QueryIntent.CONCEPT,
+                QueryPlanner.plan("Describe the playlist feature", properties).intent());
+    }
 }

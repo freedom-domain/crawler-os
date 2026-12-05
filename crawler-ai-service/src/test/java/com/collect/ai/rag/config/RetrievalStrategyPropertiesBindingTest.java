@@ -41,5 +41,6 @@ class RetrievalStrategyPropertiesBindingTest {
         assertEquals(2, properties.getAggregateChunksPerDocument());
         assertEquals(0, properties.getMaxContextChars());
         assertEquals(2500, properties.getMinContextChars());
+        assertEquals("auto", properties.getVectorSearchMode());
     }
 }
