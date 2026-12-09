@@ -999,7 +999,7 @@ public class CrawlerEngine {
 
             boolean unchangedContent = shouldSkipUnchangedContent(
                     existingDoc, parsed.getContent(), imageUrls, forceOverwriteHtml);
-            if (canDiscoverUrls && shouldEnqueueDiscoveredUrls(overwriteHtml, unchangedContent)) {
+            if (canDiscoverUrls && shouldEnqueueDiscoveredUrls(unchangedContent)) {
                 int enqueued = urlQueue.enqueueAllIfAbsent(taskId, discoveredUrls);
                 enqueuedUrlCount.add(enqueued);
                 log.info("depth={}, url={}, extracted={}, enqueued={}",
@@ -1098,8 +1098,8 @@ public class CrawlerEngine {
         return !forceOverwriteHtml && hasSameContentAndImages(existingDoc, content, images);
     }
 
-    static boolean shouldEnqueueDiscoveredUrls(boolean overwriteHtml, boolean unchangedContent) {
-        return overwriteHtml || !unchangedContent;
+    static boolean shouldEnqueueDiscoveredUrls(boolean unchangedContent) {
+        return !unchangedContent;
     }
 
     static boolean hasSameBytes(byte[] existing, byte[] current) {

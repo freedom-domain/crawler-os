@@ -46,10 +46,9 @@ class CrawlerContentComparisonTest {
     }
 
     @Test
-    void shouldEnqueueDiscoveredUrls_onlyWhenChangedUnlessOverwriting() {
-        assertFalse(CrawlerEngine.shouldEnqueueDiscoveredUrls(false, true));
-        assertTrue(CrawlerEngine.shouldEnqueueDiscoveredUrls(false, false));
-        assertTrue(CrawlerEngine.shouldEnqueueDiscoveredUrls(true, true));
+    void shouldEnqueueDiscoveredUrls_onlyWhenContentChanged() {
+        assertFalse(CrawlerEngine.shouldEnqueueDiscoveredUrls(true));
+        assertTrue(CrawlerEngine.shouldEnqueueDiscoveredUrls(false));
     }
 
     @Test
