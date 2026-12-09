@@ -46,6 +46,13 @@ class CrawlerContentComparisonTest {
     }
 
     @Test
+    void shouldEnqueueDiscoveredUrls_onlyWhenChangedUnlessOverwriting() {
+        assertFalse(CrawlerEngine.shouldEnqueueDiscoveredUrls(false, true));
+        assertTrue(CrawlerEngine.shouldEnqueueDiscoveredUrls(false, false));
+        assertTrue(CrawlerEngine.shouldEnqueueDiscoveredUrls(true, true));
+    }
+
+    @Test
     void hasSameBytes_shouldIdentifyUnchangedAndChangedMinioContent() {
         assertTrue(CrawlerEngine.hasSameBytes(new byte[] {1, 2}, new byte[] {1, 2}));
         assertFalse(CrawlerEngine.hasSameBytes(new byte[] {1, 2}, new byte[] {1, 3}));

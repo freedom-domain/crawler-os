@@ -965,11 +965,14 @@ public class CrawlerEngine {
             // 读取缓存时允许从已缓存页面扩展 URL；未命中联网=跳过时，
             // 扩展出的未缓存 URL 入队后会在处理阶段被跳过，不联网。
             // extractNextUrls 已返回归一化后的 URL，此处只需做 O(1) 的 Set 查找。
-            if (!msg.isSingleUrl() && depth < maxDepth) {
+            List<UrlQueueService.UrlToEnqueue> discoveredUrls = new java.util.ArrayList<>();
+            int extractedUrlCount = 0;
+            boolean canDiscoverUrls = !msg.isSingleUrl() && depth < maxDepth;
+            if (canDiscoverUrls) {
                 List<String> next = ContentParser.extractNextUrls(doc, url, maxDepth - depth);
                 next.removeIf(nextUrl ->
                         startUrlInfo.normalizedSet().contains(nextUrl) || !isSameDomain(nextUrl, startUrlInfo.hosts()));
-                List<UrlQueueService.UrlToEnqueue> discoveredUrls = new java.util.ArrayList<>();
+                extractedUrlCount = next.size();
                 for (String nextUrl : next) {
                     if (nextUrl == null || nextUrl.isBlank()) continue;
                     if (isExcludedUrl(nextUrl, msg)) continue;
@@ -977,9 +980,6 @@ public class CrawlerEngine {
                     discoveredUrls.add(new UrlQueueService.UrlToEnqueue(nextUrl, depth + 1));
                 }
                 discoveredUrlCount.add(next.size());
-                int enqueued = urlQueue.enqueueAllIfAbsent(taskId, discoveredUrls);
-                enqueuedUrlCount.add(enqueued);
-                log.info("depth={}, url={}, extracted={}, enqueued={}", depth, url, next.size(), enqueued);
             }
 
             if (!existingDocChecked) {
@@ -997,7 +997,15 @@ public class CrawlerEngine {
                     !cacheHit && shouldSaveHtmlSource(previousHtml, newHtml, forceOverwriteHtml), saveResources,
                     processedResourceUrls, execution, resourceExecutor, resourceSemaphore);
 
-            if (shouldSkipUnchangedContent(existingDoc, parsed.getContent(), imageUrls, forceOverwriteHtml)) {
+            boolean unchangedContent = shouldSkipUnchangedContent(
+                    existingDoc, parsed.getContent(), imageUrls, forceOverwriteHtml);
+            if (canDiscoverUrls && shouldEnqueueDiscoveredUrls(overwriteHtml, unchangedContent)) {
+                int enqueued = urlQueue.enqueueAllIfAbsent(taskId, discoveredUrls);
+                enqueuedUrlCount.add(enqueued);
+                log.info("depth={}, url={}, extracted={}, enqueued={}",
+                        depth, url, extractedUrlCount, enqueued);
+            }
+            if (unchangedContent) {
                 writeLog(task.getId(), msg.getSpiderId(), url, 2, "INFO",
                         htmlChanged ? "MinIO 源码已更新，ES 正文和图片未变化: " + pageTitle
                                 : "正文、图片和 MinIO 源码未变化，跳过: " + pageTitle, (int) cost);
@@ -1088,6 +1096,10 @@ public class CrawlerEngine {
     static boolean shouldSkipUnchangedContent(SpiderContentDoc existingDoc, String content, List<String> images,
                                               boolean forceOverwriteHtml) {
         return !forceOverwriteHtml && hasSameContentAndImages(existingDoc, content, images);
+    }
+
+    static boolean shouldEnqueueDiscoveredUrls(boolean overwriteHtml, boolean unchangedContent) {
+        return overwriteHtml || !unchangedContent;
     }
 
     static boolean hasSameBytes(byte[] existing, byte[] current) {
