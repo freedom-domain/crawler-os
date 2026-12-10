@@ -47,8 +47,19 @@ class CrawlerContentComparisonTest {
 
     @Test
     void shouldEnqueueDiscoveredUrls_onlyWhenContentChanged() {
-        assertFalse(CrawlerEngine.shouldEnqueueDiscoveredUrls(true));
-        assertTrue(CrawlerEngine.shouldEnqueueDiscoveredUrls(false));
+        // 非覆盖模式：沿用 ES 内容比较结果
+        assertFalse(CrawlerEngine.shouldEnqueueDiscoveredUrls(false, false, true, true));
+        assertTrue(CrawlerEngine.shouldEnqueueDiscoveredUrls(false, false, false, false));
+    }
+
+    @Test
+    void shouldEnqueueDiscoveredUrls_overwriteModeComparesMinioHtml() {
+        // 覆盖且不强制覆盖：只看 MinIO 源码是否变化，与 ES 内容无关
+        assertTrue(CrawlerEngine.shouldEnqueueDiscoveredUrls(true, false, true, true));
+        assertFalse(CrawlerEngine.shouldEnqueueDiscoveredUrls(true, false, false, false));
+        // 强制覆盖：回退到 ES 内容比较
+        assertFalse(CrawlerEngine.shouldEnqueueDiscoveredUrls(true, true, true, true));
+        assertTrue(CrawlerEngine.shouldEnqueueDiscoveredUrls(true, true, false, false));
     }
 
     @Test

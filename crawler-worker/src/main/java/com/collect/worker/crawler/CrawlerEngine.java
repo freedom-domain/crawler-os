@@ -999,7 +999,8 @@ public class CrawlerEngine {
 
             boolean unchangedContent = shouldSkipUnchangedContent(
                     existingDoc, parsed.getContent(), imageUrls, forceOverwriteHtml);
-            if (canDiscoverUrls && shouldEnqueueDiscoveredUrls(unchangedContent)) {
+            if (canDiscoverUrls && shouldEnqueueDiscoveredUrls(
+                    overwriteHtml, forceOverwriteHtml, htmlChanged, unchangedContent)) {
                 int enqueued = urlQueue.enqueueAllIfAbsent(taskId, discoveredUrls);
                 enqueuedUrlCount.add(enqueued);
                 log.info("depth={}, url={}, extracted={}, enqueued={}",
@@ -1098,7 +1099,16 @@ public class CrawlerEngine {
         return !forceOverwriteHtml && hasSameContentAndImages(existingDoc, content, images);
     }
 
-    static boolean shouldEnqueueDiscoveredUrls(boolean unchangedContent) {
+    /**
+     * 入队闸门：覆盖模式且非强制覆盖时，与 MinIO 旧 HTML 比较（htmlChanged），
+     * 源码有变化才入队 discovered 链接；其余情况沿用 ES 内容比较结果
+     * （正文 + 图片有变化才入队）。
+     */
+    static boolean shouldEnqueueDiscoveredUrls(boolean overwriteHtml, boolean forceOverwriteHtml,
+                                               boolean htmlChanged, boolean unchangedContent) {
+        if (overwriteHtml && !forceOverwriteHtml) {
+            return htmlChanged;
+        }
         return !unchangedContent;
     }
 
