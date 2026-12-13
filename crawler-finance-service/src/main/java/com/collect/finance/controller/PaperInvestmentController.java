@@ -107,11 +107,12 @@ public class PaperInvestmentController {
 
     @GetMapping("/stock/history")
     public R<StockHistoryResponse> stockHistory(@RequestParam String code,
-                                                @RequestParam String startDate,
-                                                @RequestParam String endDate,
+                                                @RequestParam(required = false) String startDate,
+                                                @RequestParam(required = false) String endDate,
+                                                @RequestParam(defaultValue = "false") boolean queryAll,
                                                 @RequestParam(defaultValue = "api") String source,
                                                 @RequestParam(defaultValue = "TENCENT") String provider) {
-        return R.ok(stockInvestmentBacktestService.history(code, startDate, endDate, source, provider));
+        return R.ok(stockInvestmentBacktestService.history(code, startDate, endDate, queryAll, source, provider));
     }
 
     @PostMapping("/stock/backtest")
@@ -131,12 +132,13 @@ public class PaperInvestmentController {
 
     @GetMapping("/fund/history")
     public R<FundHistoryResponse> fundHistory(@RequestParam String code,
-                                              @RequestParam String startDate,
-                                              @RequestParam String endDate,
+                                              @RequestParam(required = false) String startDate,
+                                              @RequestParam(required = false) String endDate,
+                                              @RequestParam(defaultValue = "false") boolean queryAll,
                                               @RequestParam(defaultValue = "day") String frequency,
                                               @RequestParam(defaultValue = "api") String source,
                                               @RequestParam(defaultValue = "TENCENT") String provider) {
-        return R.ok(fundInvestmentBacktestService.history(code, startDate, endDate, frequency, source, provider));
+        return R.ok(fundInvestmentBacktestService.history(code, startDate, endDate, queryAll, frequency, source, provider));
     }
 
     @PostMapping("/fund/dca")
@@ -146,10 +148,11 @@ public class PaperInvestmentController {
 
     @GetMapping("/off-exchange-fund/history")
     public R<OffExchangeFundHistoryResponse> offExchangeFundHistory(@RequestParam String code,
-                                                                    @RequestParam String startDate,
-                                                                    @RequestParam String endDate,
+                                                                    @RequestParam(required = false) String startDate,
+                                                                    @RequestParam(required = false) String endDate,
+                                                                    @RequestParam(defaultValue = "false") boolean queryAll,
                                                                     @RequestParam(defaultValue = "api") String source) {
-        return R.ok(offExchangeFundBacktestService.history(code, startDate, endDate, source));
+        return R.ok(offExchangeFundBacktestService.history(code, startDate, endDate, queryAll, source));
     }
 
     @PostMapping("/off-exchange-fund/dca")

@@ -37,21 +37,28 @@ public class FundInvestmentBacktestService {
     private final EastmoneyHistoryClient eastmoneyHistoryClient;
     private final FundHistoryCacheService historyCacheService;
     private final HistorySyncSettingService historySyncSettingService;
+    private final FundManagementService fundManagementService;
 
     public FundInvestmentBacktestService(TencentFundHistoryClient historyClient,
                                          EastmoneyHistoryClient eastmoneyHistoryClient,
                                          FundHistoryCacheService historyCacheService,
-                                         HistorySyncSettingService historySyncSettingService) {
+                                         HistorySyncSettingService historySyncSettingService,
+                                         FundManagementService fundManagementService) {
         this.historyClient = historyClient;
         this.eastmoneyHistoryClient = eastmoneyHistoryClient;
         this.historyCacheService = historyCacheService;
         this.historySyncSettingService = historySyncSettingService;
+        this.fundManagementService = fundManagementService;
     }
 
-    public FundHistoryResponse history(String rawCode, String rawStartDate, String rawEndDate, String frequency,
+    public FundHistoryResponse history(String rawCode, String rawStartDate, String rawEndDate, boolean queryAll,
+                                       String frequency,
                                        String source, String rawProvider) {
         String code = normalizeCode(rawCode);
-        DateRange range = validateRange(rawStartDate, rawEndDate);
+        DateRange range = queryAll
+                ? new DateRange(fundManagementService.resolveInceptionStartDate("ONSHORE", code),
+                        LocalDate.now(MARKET_ZONE))
+                : validateRange(rawStartDate, rawEndDate);
         if (!"day".equals(frequency) && !"week".equals(frequency) && !"month".equals(frequency)) {
             throw new BizException("行情周期仅支持日、周、月");
         }
@@ -284,6 +291,9 @@ public class FundInvestmentBacktestService {
     }
 
     private DateRange validateRange(String rawStartDate, String rawEndDate) {
+        if (rawStartDate == null || rawStartDate.isBlank() || rawEndDate == null || rawEndDate.isBlank()) {
+            throw new BizException("请提供开始日期和结束日期");
+        }
         try {
             LocalDate startDate = LocalDate.parse(rawStartDate);
             LocalDate endDate = LocalDate.parse(rawEndDate);

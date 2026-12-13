@@ -399,8 +399,9 @@ export const investmentTrade = (data: { code: string; side: 'BUY' | 'SELL'; quan
 export const investmentTrades = (code?: string) => request.get('/investment/trades', { params: code ? { code } : undefined })
 export const fundHistory = (params: {
   code: string
-  startDate: string
-  endDate: string
+  startDate?: string
+  endDate?: string
+  queryAll?: boolean
   frequency: string
   source: 'api' | 'database'
   provider?: string
@@ -415,8 +416,9 @@ export const simulateFundDca = (data: {
 }) => request.post('/investment/fund/dca', data)
 export const stockHistory = (params: {
   code: string
-  startDate: string
-  endDate: string
+  startDate?: string
+  endDate?: string
+  queryAll?: boolean
   source: 'api' | 'database'
   provider?: string
 }) => request.get('/investment/stock/history', { params })
@@ -429,8 +431,9 @@ export const simulateStockBacktest = (data: {
 }) => request.post('/investment/stock/backtest', data)
 export const offExchangeFundHistory = (params: {
   code: string
-  startDate: string
-  endDate: string
+  startDate?: string
+  endDate?: string
+  queryAll?: boolean
   source: 'api' | 'database'
 }) =>
   request.get('/investment/off-exchange-fund/history', { params })

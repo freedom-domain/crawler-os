@@ -217,6 +217,14 @@ public class FundManagementService {
     }
 
     /**
+     * 历史行情“查询全部”的起点：与全量同步一致的成立日期解析
+     * （档案 established_date → 场外基金 pingzhongdata 成立时间 → 1900-01-01 哨兵）。
+     */
+    public LocalDate resolveInceptionStartDate(String fundType, String code) {
+        return resolveInceptionInfo(fundType, code).startDate();
+    }
+
+    /**
      * 历史行情起点：成立日期（优先档案 established_date，其次 pingzhongdata 的
      * Data_setupTime）；都取不到时回退到 1900-01-01 哨兵（不做起点判定）。
      */

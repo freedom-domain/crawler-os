@@ -30,16 +30,23 @@ public class OffExchangeFundBacktestService {
 
     private final EastmoneyOffExchangeFundClient historyClient;
     private final FundHistoryCacheService historyCacheService;
+    private final FundManagementService fundManagementService;
 
     public OffExchangeFundBacktestService(EastmoneyOffExchangeFundClient historyClient,
-                                          FundHistoryCacheService historyCacheService) {
+                                          FundHistoryCacheService historyCacheService,
+                                          FundManagementService fundManagementService) {
         this.historyClient = historyClient;
         this.historyCacheService = historyCacheService;
+        this.fundManagementService = fundManagementService;
     }
 
-    public OffExchangeFundHistoryResponse history(String code, String rawStartDate, String rawEndDate, String source) {
-        DateRange range = validateRange(rawStartDate, rawEndDate);
+    public OffExchangeFundHistoryResponse history(String code, String rawStartDate, String rawEndDate,
+                                                 boolean queryAll, String source) {
         String normalizedCode = normalizeCode(code);
+        DateRange range = queryAll
+                ? new DateRange(fundManagementService.resolveInceptionStartDate("OFFSHORE", normalizedCode),
+                        LocalDate.now(MARKET_ZONE))
+                : validateRange(rawStartDate, rawEndDate);
         String normalizedSource = source == null ? "" : source.trim();
         if ("api".equalsIgnoreCase(normalizedSource)) {
             OffExchangeFundHistoryResponse response
@@ -253,6 +260,9 @@ public class OffExchangeFundBacktestService {
     }
 
     private DateRange validateRange(String rawStartDate, String rawEndDate) {
+        if (rawStartDate == null || rawStartDate.isBlank() || rawEndDate == null || rawEndDate.isBlank()) {
+            throw new BizException("请提供开始日期和结束日期");
+        }
         try {
             LocalDate startDate = LocalDate.parse(rawStartDate);
             LocalDate endDate = LocalDate.parse(rawEndDate);

@@ -68,10 +68,12 @@ public class StockInvestmentBacktestService {
         this.chunkWindow = chunkWindow;
     }
 
-    public StockHistoryResponse history(String rawCode, String rawStartDate, String rawEndDate, String source,
-                                        String rawProvider) {
+    public StockHistoryResponse history(String rawCode, String rawStartDate, String rawEndDate, boolean queryAll,
+                                        String source, String rawProvider) {
         String code = normalizeCode(rawCode);
-        DateRange range = validateRange(rawStartDate, rawEndDate);
+        DateRange range = queryAll
+                ? new DateRange(resolveEstablishedDate(code), LocalDate.now(MARKET_ZONE))
+                : validateRange(rawStartDate, rawEndDate);
         if (isApiSource(source)) {
             String provider = normalizeProvider(rawProvider);
             historySyncSettingService.requireEnabledProvider(provider);
@@ -347,6 +349,9 @@ public class StockInvestmentBacktestService {
     }
 
     private DateRange validateRange(String rawStartDate, String rawEndDate) {
+        if (rawStartDate == null || rawStartDate.isBlank() || rawEndDate == null || rawEndDate.isBlank()) {
+            throw new BizException("请提供开始日期和结束日期");
+        }
         try {
             LocalDate startDate = LocalDate.parse(rawStartDate);
             LocalDate endDate = LocalDate.parse(rawEndDate);

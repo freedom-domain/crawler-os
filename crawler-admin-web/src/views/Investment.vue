@@ -153,11 +153,14 @@
         <el-form-item v-if="historySource === 'api' && availableHistoryProviders.length === 0">
           <span class="fee-note">当前启用的 API 不支持场内基金，请到历史行情 API 设置中启用东方财富。</span>
         </el-form-item>
+        <el-form-item label="查询范围">
+          <el-checkbox v-model="historyQueryAll">查询全部</el-checkbox>
+        </el-form-item>
         <el-form-item label="开始日期">
-          <el-date-picker v-model="historyStartDate" type="date" value-format="YYYY-MM-DD" />
+          <el-date-picker v-model="historyStartDate" type="date" value-format="YYYY-MM-DD" :disabled="historyQueryAll" />
         </el-form-item>
         <el-form-item label="结束日期">
-          <el-date-picker v-model="historyEndDate" type="date" value-format="YYYY-MM-DD" />
+          <el-date-picker v-model="historyEndDate" type="date" value-format="YYYY-MM-DD" :disabled="historyQueryAll" />
         </el-form-item>
         <el-form-item>
           <el-button
@@ -418,11 +421,14 @@
         <el-form-item label="场外基金代码">
           <FundCodeSelect v-model="offExchangeFundCode" fund-type="OFFSHORE" />
         </el-form-item>
+        <el-form-item label="查询范围">
+          <el-checkbox v-model="offExchangeHistoryQueryAll">查询全部</el-checkbox>
+        </el-form-item>
         <el-form-item label="开始日期">
-          <el-date-picker v-model="offExchangeHistoryStartDate" type="date" value-format="YYYY-MM-DD" />
+          <el-date-picker v-model="offExchangeHistoryStartDate" type="date" value-format="YYYY-MM-DD" :disabled="offExchangeHistoryQueryAll" />
         </el-form-item>
         <el-form-item label="结束日期">
-          <el-date-picker v-model="offExchangeHistoryEndDate" type="date" value-format="YYYY-MM-DD" />
+          <el-date-picker v-model="offExchangeHistoryEndDate" type="date" value-format="YYYY-MM-DD" :disabled="offExchangeHistoryQueryAll" />
         </el-form-item>
         <el-form-item label="数据来源">
           <el-select v-model="offExchangeHistorySource" style="width: 180px">
@@ -864,6 +870,7 @@ const overviewActiveTab = ref<'positions' | 'trades'>('positions')
 const fundCode = ref('')
 const historyStartDate = ref(initialStartDate)
 const historyEndDate = ref(initialEndDate)
+const historyQueryAll = ref(false)
 const historyFrequency = ref('day')
 const historySource = ref<'api' | 'database'>('api')
 const historyProvider = ref('TENCENT')
@@ -886,6 +893,7 @@ const dcaLoading = ref(false)
 const offExchangeFundCode = ref('')
 const offExchangeHistoryStartDate = ref(initialStartDate)
 const offExchangeHistoryEndDate = ref(initialEndDate)
+const offExchangeHistoryQueryAll = ref(false)
 const offExchangeHistorySource = ref<'api' | 'database'>('api')
 const offExchangeHistoryResult = ref<any>(null)
 const offExchangeHistoryLoading = ref(false)
@@ -1206,8 +1214,9 @@ const loadFundHistory = async () => {
   try {
     const response: any = await fundHistory({
       code: fundCode.value.trim(),
-      startDate: historyStartDate.value,
-      endDate: historyEndDate.value,
+      startDate: historyQueryAll.value ? undefined : historyStartDate.value,
+      endDate: historyQueryAll.value ? undefined : historyEndDate.value,
+      queryAll: historyQueryAll.value,
       frequency: historyFrequency.value,
       source: historySource.value,
       provider: historyProvider.value
@@ -1246,8 +1255,9 @@ const loadOffExchangeFundHistory = async () => {
   try {
     const response: any = await offExchangeFundHistory({
       code: offExchangeFundCode.value.trim(),
-      startDate: offExchangeHistoryStartDate.value,
-      endDate: offExchangeHistoryEndDate.value,
+      startDate: offExchangeHistoryQueryAll.value ? undefined : offExchangeHistoryStartDate.value,
+      endDate: offExchangeHistoryQueryAll.value ? undefined : offExchangeHistoryEndDate.value,
+      queryAll: offExchangeHistoryQueryAll.value,
       source: offExchangeHistorySource.value
     })
     offExchangeHistoryResult.value = response.data

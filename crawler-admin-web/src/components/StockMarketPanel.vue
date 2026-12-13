@@ -6,11 +6,14 @@
         <el-form-item label="股票代码">
           <el-input :model-value="code" readonly />
         </el-form-item>
+        <el-form-item label="查询范围">
+          <el-checkbox v-model="historyQueryAll">查询全部</el-checkbox>
+        </el-form-item>
         <el-form-item label="开始日期">
-          <el-date-picker v-model="historyStartDate" type="date" value-format="YYYY-MM-DD" />
+          <el-date-picker v-model="historyStartDate" type="date" value-format="YYYY-MM-DD" :disabled="historyQueryAll" />
         </el-form-item>
         <el-form-item label="结束日期">
-          <el-date-picker v-model="historyEndDate" type="date" value-format="YYYY-MM-DD" />
+          <el-date-picker v-model="historyEndDate" type="date" value-format="YYYY-MM-DD" :disabled="historyQueryAll" />
         </el-form-item>
         <el-form-item label="数据来源">
           <el-select v-model="historySource" style="width: 160px">
@@ -324,6 +327,7 @@ const initialStartDate = dateString(oneYearAgo)
 const initialEndDate = dateString(today)
 const historyStartDate = ref(initialStartDate)
 const historyEndDate = ref(initialEndDate)
+const historyQueryAll = ref(false)
 const historySource = ref<DataSource>('api')
 const historyProvider = ref('TENCENT')
 const configuredProviders = ref<string[]>(['TENCENT'])
@@ -600,6 +604,7 @@ watch(() => props.code, () => {
   backtestResult.value = null
   historyStartDate.value = initialStartDate
   historyEndDate.value = initialEndDate
+  historyQueryAll.value = false
   backtestStartDate.value = initialStartDate
   backtestEndDate.value = initialEndDate
 })
@@ -611,8 +616,9 @@ const loadHistory = async () => {
   try {
     const response: any = await stockHistory({
       code: props.code,
-      startDate: historyStartDate.value,
-      endDate: historyEndDate.value,
+      startDate: historyQueryAll.value ? undefined : historyStartDate.value,
+      endDate: historyQueryAll.value ? undefined : historyEndDate.value,
+      queryAll: historyQueryAll.value,
       source: historySource.value,
       provider: historyProvider.value
     })
