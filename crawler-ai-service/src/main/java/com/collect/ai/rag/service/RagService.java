@@ -94,6 +94,8 @@ import java.util.regex.Pattern;
 public class RagService {
 
     private static final int EMBEDDING_BATCH_SIZE = 16;
+    /** 删除向量分块时 doc_id terms 查询单批文档数：超过 index.max_terms_count（默认 65536）ES 直接报 400 */
+    private static final int VECTOR_DELETE_BATCH_SIZE = 1000;
     private static final HttpClient EMBEDDING_HTTP_CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
@@ -352,28 +354,42 @@ public class RagService {
         return hashes;
     }
 
-    /** 删除知识库内指定文档的全部向量分块（增量同步中内容变更文档的旧分块清理） */
+    /**
+     * 删除知识库内指定文档的全部向量分块（增量同步中内容变更文档的旧分块清理）。
+     * doc_id 列表分批提交删除：单个 terms 查询的文档数超过 index.max_terms_count
+     * （默认 65536）时 ES 会以 400 拒绝，大批量变更文档需按小批循环删除。
+     */
     private void deleteKnowledgeDocumentVectors(
             String vectorIndex, Long knowledgeBaseId, List<String> documentIds) {
         if (documentIds.isEmpty()) return;
-        ObjectNode bool = objectMapper.createObjectNode();
-        appendTo(bool, "filter").add(knowledgeBaseOwnerQuery(knowledgeBaseId));
-        appendTo(bool, "filter").add(objectMapper.createObjectNode()
-                .set("terms", objectMapper.createObjectNode()
-                        .set("doc_id", objectMapper.valueToTree(documentIds))));
-        ObjectNode body = objectMapper.createObjectNode()
-                .set("query", objectMapper.createObjectNode().set("bool", bool));
-        try {
-            HttpResponse<String> response = elasticsearchRequest("POST",
-                    "/" + vectorIndex + "/_delete_by_query?refresh=true&conflicts=proceed",
-                    toJson(body));
-            if (response.statusCode() >= 300 && response.statusCode() != 404) {
-                throw new IllegalStateException("删除变更文档旧向量失败: "
-                        + response.statusCode() + " " + response.body());
+        if (documentIds.size() > VECTOR_DELETE_BATCH_SIZE) {
+            log.info("删除变更文档旧向量：{} 篇文档分 {} 批删除（每批最多 {} 篇，规避 ES max_terms_count 限制）",
+                    documentIds.size(),
+                    (documentIds.size() + VECTOR_DELETE_BATCH_SIZE - 1) / VECTOR_DELETE_BATCH_SIZE,
+                    VECTOR_DELETE_BATCH_SIZE);
+        }
+        for (int start = 0; start < documentIds.size(); start += VECTOR_DELETE_BATCH_SIZE) {
+            List<String> batch = documentIds.subList(start,
+                    Math.min(start + VECTOR_DELETE_BATCH_SIZE, documentIds.size()));
+            ObjectNode bool = objectMapper.createObjectNode();
+            appendTo(bool, "filter").add(knowledgeBaseOwnerQuery(knowledgeBaseId));
+            appendTo(bool, "filter").add(objectMapper.createObjectNode()
+                    .set("terms", objectMapper.createObjectNode()
+                            .set("doc_id", objectMapper.valueToTree(batch))));
+            ObjectNode body = objectMapper.createObjectNode()
+                    .set("query", objectMapper.createObjectNode().set("bool", bool));
+            try {
+                HttpResponse<String> response = elasticsearchRequest("POST",
+                        "/" + vectorIndex + "/_delete_by_query?refresh=true&conflicts=proceed",
+                        toJson(body));
+                if (response.statusCode() >= 300 && response.statusCode() != 404) {
+                    throw new IllegalStateException("删除变更文档旧向量失败: "
+                            + response.statusCode() + " " + response.body());
+                }
+            } catch (Exception e) {
+                if (e instanceof IllegalStateException state) throw state;
+                throw new IllegalStateException("删除变更文档旧向量失败: " + e.getMessage(), e);
             }
-        } catch (Exception e) {
-            if (e instanceof IllegalStateException state) throw state;
-            throw new IllegalStateException("删除变更文档旧向量失败: " + e.getMessage(), e);
         }
     }
 
