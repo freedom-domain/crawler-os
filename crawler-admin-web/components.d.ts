@@ -65,6 +65,7 @@ declare module 'vue' {
     ElUpload: typeof import('element-plus/es')['ElUpload']
     FundCodeSelect: typeof import('./src/components/FundCodeSelect.vue')['default']
     HistorySyncTaskPanel: typeof import('./src/components/HistorySyncTaskPanel.vue')['default']
+    MarkdownPreviewDialog: typeof import('./src/components/MarkdownPreviewDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SearchDetailDialog: typeof import('./src/components/SearchDetailDialog.vue')['default']

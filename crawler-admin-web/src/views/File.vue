@@ -20,6 +20,7 @@
             <el-option label="JavaScript" value="js" />
             <el-option label="CSS" value="css" />
             <el-option label="图片" value="image" />
+            <el-option label="文档" value="document" />
             <el-option label="文件" value="file" />
             <el-option label="其他" value="other" />
           </el-select>
@@ -30,6 +31,9 @@
           </el-select>
         </el-form-item>
         <el-form-item>
+          <el-button type="primary" :disabled="deleting" @click="openUploadDialog">
+            <el-icon><Upload /></el-icon>上传文件
+          </el-button>
           <el-button type="primary" :disabled="deleting" @click="refresh">
             <el-icon><Refresh /></el-icon>刷新
           </el-button>
@@ -139,21 +143,73 @@
       @localize-change="toggleHtmlLocalize"
       @closed="clearHtmlPreview"
     />
+
+    <MarkdownPreviewDialog
+      v-model:visible="mdPreviewVisible"
+      :title="mdPreviewTitle"
+      :source="mdPreviewSource"
+      :loading="mdPreviewLoading"
+    />
+
+    <el-dialog v-model="pdfPreviewVisible" :title="pdfPreviewRow?.title || pdfPreviewRow?.fileName || 'PDF 预览'" width="80%" top="5vh" destroy-on-close @closed="clearPdfPreview">
+      <div v-if="pdfPreviewUrl" class="pdf-preview-body">
+        <iframe class="pdf-preview-frame" :src="pdfPreviewUrl" title="PDF 预览"></iframe>
+      </div>
+      <div v-if="pdfPreviewRow" class="preview-meta">
+        <span>{{ pdfPreviewRow.fileName || pdfPreviewRow.objectName }}</span>
+        <div class="preview-meta-actions">
+          <el-button link type="primary" size="small" @click="openPdfInNewTab">新窗口打开</el-button>
+          <el-button link type="primary" size="small" @click="download(pdfPreviewRow)">下载</el-button>
+        </div>
+      </div>
+    </el-dialog>
+
+    <el-dialog v-model="uploadDialogVisible" title="上传文件" width="560px" :close-on-click-modal="false" @closed="resetUploadForm">
+      <el-form label-width="90px" @submit.prevent>
+        <el-form-item label="选择文件">
+          <el-upload
+            v-model:file-list="uploadFileList"
+            :auto-upload="false"
+            :multiple="true"
+            :limit="20"
+            accept=".pdf,.md,.markdown"
+            :on-exceed="handleUploadExceed"
+          >
+            <el-button><el-icon><Upload /></el-icon>选择文件</el-button>
+            <template #tip>
+              <div class="upload-tip">支持 PDF、Markdown（.pdf / .md / .markdown）格式，单个文件不超过 100MB，一次最多 20 个</div>
+            </template>
+          </el-upload>
+        </el-form-item>
+        <el-form-item label="所属爬虫">
+          <el-select v-model="uploadSpiderId" placeholder="可选：关联到指定爬虫" clearable filterable style="width: 100%">
+            <el-option v-for="spider in spiders" :key="spider.id" :label="spider.name" :value="spider.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="uploadDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="uploading" :disabled="uploadFileList.length === 0" @click="submitUpload">
+          开始上传<span v-if="uploadFileList.length">（{{ uploadFileList.length }}）</span>
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, type UploadUserFile } from 'element-plus'
 import { confirm } from '@/utils/confirm'
-import { Refresh, View, Download, Delete } from '@element-plus/icons-vue'
-import { filePage, spiderPage } from '@/api'
+import { Refresh, View, Download, Delete, Upload } from '@element-plus/icons-vue'
+import { filePage, fileUpload, spiderPage } from '@/api'
 import request from '@/api/request'
 import { resolvePreviewHtml } from '@/utils/previewHtml'
 import { formatDateTime } from '@/utils/dateTime'
 import TableRowActions from '@/components/TableRowActions.vue'
 import ContentPreviewDialog from '@/components/ContentPreviewDialog.vue'
+import MarkdownPreviewDialog from '@/components/MarkdownPreviewDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -184,6 +240,28 @@ const htmlPreviewSource = ref('')
 const htmlPreviewBaseUrl = ref('')
 const htmlLocalizeResources = ref(true)
 const htmlShowSource = ref(false)
+
+// 上传文档（PDF / Markdown）
+const uploadDialogVisible = ref(false)
+const uploadFileList = ref<UploadUserFile[]>([])
+const uploadSpiderId = ref<number | null>(null)
+const uploading = ref(false)
+
+// PDF 预览（浏览器内置 PDF 阅读器，iframe 内联展示）
+const pdfPreviewVisible = ref(false)
+const pdfPreviewRow = ref<any>(null)
+const pdfPreviewUrl = computed(() => {
+  const row = pdfPreviewRow.value
+  if (!row) return ''
+  return `/api/file/preview?bucket=${encodeURIComponent(row.bucket)}&objectName=${encodeURIComponent(row.objectName)}`
+})
+
+// Markdown 预览（拉取原文后前端渲染）
+const mdPreviewVisible = ref(false)
+const mdPreviewLoading = ref(false)
+const mdPreviewTitle = ref('')
+const mdPreviewSource = ref('')
+
 const hasFilters = computed(() => Boolean(filterCategory.value || filterSpider.value || filterFileName.value.trim()
   || filterTitle.value.trim() || filterSource.value.trim() || filterReferrer.value.trim()))
 
@@ -192,6 +270,7 @@ const categoryLabel = (category: string) => ({
   js: 'JavaScript',
   css: 'CSS',
   image: '图片',
+  document: '文档',
   file: '文件',
   other: '其他'
 }[category] || category || '-')
@@ -272,9 +351,18 @@ const download = (row: any) => {
 const canPreviewImage = (row: any) => row.category === 'image' || row.contentType?.startsWith('image/')
 const canPreviewHtml = (row: any) => row.category === 'html' || row.contentType?.includes('html')
 
+const rowExtension = (row: any): string => {
+  const name = String(row.fileName || row.objectName || '')
+  return name.includes('.') ? name.substring(name.lastIndexOf('.') + 1).toLowerCase() : ''
+}
+const canPreviewPdf = (row: any) => rowExtension(row) === 'pdf' || row.contentType === 'application/pdf'
+const canPreviewMarkdown = (row: any) => ['md', 'markdown'].includes(rowExtension(row)) || row.contentType === 'text/markdown'
+
 const getRowActions = (row: any) => [
   ...(canPreviewImage(row) ? [{ command: 'previewImage', label: '预览', icon: View }] : []),
   ...(canPreviewHtml(row) ? [{ command: 'previewHtml', label: '预览', icon: View }] : []),
+  ...(canPreviewPdf(row) ? [{ command: 'previewPdf', label: '预览', icon: View }] : []),
+  ...(canPreviewMarkdown(row) ? [{ command: 'previewMarkdown', label: '预览', icon: View }] : []),
   { command: 'download', label: '下载', icon: Download },
   { command: 'delete', label: '删除', icon: Delete, disabled: deleting.value, danger: true }
 ]
@@ -366,9 +454,95 @@ const clearHtmlPreview = () => {
   htmlPreviewTitle.value = ''
 }
 
+const UPLOAD_EXT_RE = /\.(pdf|md|markdown)$/i
+const UPLOAD_MAX_SIZE = 100 * 1024 * 1024
+
+const openUploadDialog = () => {
+  uploadDialogVisible.value = true
+}
+
+const resetUploadForm = () => {
+  uploadFileList.value = []
+  uploadSpiderId.value = null
+}
+
+const handleUploadExceed = () => {
+  ElMessage.warning('一次最多上传 20 个文件')
+}
+
+const submitUpload = async () => {
+  const files: File[] = []
+  for (const item of uploadFileList.value) {
+    if (item.raw) files.push(item.raw)
+  }
+  if (!files.length) {
+    ElMessage.warning('请先选择文件')
+    return
+  }
+  const invalid = files.find((file) => !UPLOAD_EXT_RE.test(file.name))
+  if (invalid) {
+    ElMessage.error(`仅支持 PDF、Markdown 文件：${invalid.name}`)
+    return
+  }
+  const tooBig = files.find((file) => file.size > UPLOAD_MAX_SIZE)
+  if (tooBig) {
+    ElMessage.error(`单个文件不能超过 100MB：${tooBig.name}`)
+    return
+  }
+  uploading.value = true
+  try {
+    for (const file of files) {
+      await fileUpload(file, { category: 'document', spiderId: uploadSpiderId.value })
+    }
+    ElMessage.success(`已上传 ${files.length} 个文件`)
+    uploadDialogVisible.value = false
+    page.current = 1
+    loadData()
+  } catch (e) {
+    console.error(e)
+  } finally {
+    uploading.value = false
+  }
+}
+
+const previewPdf = (row: any) => {
+  pdfPreviewRow.value = row
+  pdfPreviewVisible.value = true
+}
+
+const openPdfInNewTab = () => {
+  if (pdfPreviewUrl.value) window.open(pdfPreviewUrl.value, '_blank')
+}
+
+const clearPdfPreview = () => {
+  pdfPreviewRow.value = null
+}
+
+const previewMarkdown = async (row: any) => {
+  mdPreviewTitle.value = row.title || row.fileName || 'Markdown 预览'
+  mdPreviewSource.value = ''
+  mdPreviewVisible.value = true
+  mdPreviewLoading.value = true
+  try {
+    const response: any = await request.get('/file/preview', {
+      params: { bucket: row.bucket, objectName: row.objectName },
+      responseType: 'blob'
+    })
+    const blob = response instanceof Blob ? response : response.data
+    mdPreviewSource.value = await blob.text()
+  } catch (e) {
+    console.error(e)
+    mdPreviewVisible.value = false
+  } finally {
+    mdPreviewLoading.value = false
+  }
+}
+
 const handleRowAction = (command: string, row: any) => {
   if (command === 'previewImage') preview(row)
   if (command === 'previewHtml') previewHtml(row)
+  if (command === 'previewPdf') previewPdf(row)
+  if (command === 'previewMarkdown') previewMarkdown(row)
   if (command === 'download') download(row)
   if (command === 'delete') remove(row)
 }
@@ -446,6 +620,10 @@ onUnmounted(() => {
 .preview-body { min-height: 240px; display: flex; align-items: center; justify-content: center; }
 .preview-image { display: block; width: 100%; height: min(62vh, 620px); }
 .preview-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--ink-700); font-size: 13px; }
+.preview-meta-actions { display: inline-flex; gap: 4px; }
+.pdf-preview-body { height: 72vh; }
+.pdf-preview-frame { display: block; width: 100%; height: 100%; border: 1px solid var(--preview-line); border-radius: 4px; background: #fff; }
+.upload-tip { margin-top: 4px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
 
 /* 预览弹窗样式已抽到 ContentPreviewDialog 组件 */
 </style>

@@ -1,6 +1,7 @@
 package com.collect.file.controller;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.collect.common.exception.BizException;
 import com.collect.common.result.R;
 import com.collect.file.entity.FileMetadata;
 import com.collect.file.service.FileService;
@@ -8,6 +9,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.InputStreamResource;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -16,6 +18,7 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.beans.factory.annotation.Value;
 
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 @Tag(name = "文件管理")
 @RestController
@@ -132,6 +135,31 @@ public class FileController {
         };
         return ResponseEntity.ok()
                 .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
+                .contentType(mediaType)
+                .body(new InputStreamResource(in));
+    }
+
+    @Operation(summary = "在线预览文档（仅 PDF/Markdown/纯文本，内联返回）")
+    @GetMapping("/preview")
+    public ResponseEntity<InputStreamResource> preview(@RequestParam(value = "bucket", required = false) String bucket,
+                                                        @RequestParam("objectName") String objectName) {
+        MediaType mediaType = fileService.documentPreviewMediaType(objectName);
+        if (mediaType == null) {
+            throw new BizException("仅支持在线预览 PDF、Markdown 和纯文本文件");
+        }
+        if (bucket == null || bucket.isBlank()) {
+            bucket = fileBucket;
+        }
+        InputStream in = fileService.download(bucket, objectName);
+        String fileName = objectName.contains("/")
+                ? objectName.substring(objectName.lastIndexOf('/') + 1)
+                : objectName;
+        // 不手动关闭流：Spring MVC 在响应体写完后才关闭，提前关闭会导致 IOException: closed
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
+                        .filename(fileName, StandardCharsets.UTF_8)
+                        .build()
+                        .toString())
                 .contentType(mediaType)
                 .body(new InputStreamResource(in));
     }

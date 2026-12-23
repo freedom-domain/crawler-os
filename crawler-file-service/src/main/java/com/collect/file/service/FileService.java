@@ -34,12 +34,21 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.UUID;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class FileService {
+
+    /** 允许在线预览（内联返回）的文档扩展名及对应 Content-Type，避免 HTML/SVG 等可执行内容被内联 */
+    private static final Map<String, MediaType> DOCUMENT_PREVIEW_MEDIA_TYPES = Map.of(
+            "pdf", MediaType.APPLICATION_PDF,
+            "md", new MediaType("text", "markdown", StandardCharsets.UTF_8),
+            "markdown", new MediaType("text", "markdown", StandardCharsets.UTF_8),
+            "txt", new MediaType("text", "plain", StandardCharsets.UTF_8));
 
     private final MinioClient minioClient;
     private final FileMetadataMapper fileMetadataMapper;
@@ -83,11 +92,32 @@ public class FileService {
             meta.setCategory(category);
             meta.setSpiderId(spiderId);
             meta.setSource(source);
+            // 手动上传的文档没有页面标题，用原始文件名作为标题，便于列表展示与标题检索
+            if (meta.getTitle() == null || meta.getTitle().isBlank()) {
+                meta.setTitle(file.getOriginalFilename());
+            }
             fileMetadataMapper.insert(meta);
             return meta;
         } catch (Exception e) {
             throw new BizException("文件上传失败: " + e.getMessage());
         }
+    }
+
+    /**
+     * 文档在线预览的 Content-Type：仅支持 PDF、Markdown、纯文本扩展名，其余返回 null。
+     */
+    public MediaType documentPreviewMediaType(String objectName) {
+        if (objectName == null || objectName.isBlank()) {
+            return null;
+        }
+        String name = objectName.contains("/")
+                ? objectName.substring(objectName.lastIndexOf('/') + 1)
+                : objectName;
+        int dot = name.lastIndexOf('.');
+        if (dot < 0 || dot == name.length() - 1) {
+            return null;
+        }
+        return DOCUMENT_PREVIEW_MEDIA_TYPES.get(name.substring(dot + 1).toLowerCase());
     }
 
     public InputStream download(String bucket, String objectName) {

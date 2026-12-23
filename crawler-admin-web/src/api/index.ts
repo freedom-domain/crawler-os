@@ -541,6 +541,21 @@ export const dictDelete = (id: number) => request.delete(`/dict/${id}`)
 
 export const filePage = (params: any) => request.get('/file/page', { params })
 
+export const fileUpload = (
+  file: File,
+  params: { category?: string; spiderId?: number | null }
+) => {
+  const data = new FormData()
+  data.append('file', file)
+  if (params.category) data.append('category', params.category)
+  if (params.spiderId != null) data.append('spiderId', String(params.spiderId))
+  return request.post('/file/upload', data, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    // 大文件上传耗时较长，放宽默认 15s 超时
+    timeout: 300_000
+  })
+}
+
 export const cfIpList = () => request.get('/cf-ip/')
 export const cfIpPage = (params: any) => request.get('/cf-ip/page', { params })
 export const cfIpSummary = () => request.get('/cf-ip/summary')
