@@ -126,6 +126,28 @@ export const updateRerankModelApiKey = (id: string, apiKey: string) =>
 export const createRerankModel = (data: any) => request.post('/ai/rag/rerank-models', data)
 export const updateRerankModel = (id: string, data: any) => request.put(`/ai/rag/rerank-models/${id}`, data)
 export const deleteRerankModel = (id: string) => request.delete(`/ai/rag/rerank-models/${id}`)
+export const getTtsModels = () => request.get('/ai/rag/tts-models')
+export const getTtsModelPage = (params: AiManagementPageParams) =>
+  request.get('/ai/rag/tts-models/page', { params })
+export const discoverTtsModels = (data: ModelDiscoveryPayload) =>
+  request.post('/ai/rag/tts-models/discover', data)
+export const getTtsModelApiKey = (id: string) => request.get(`/ai/rag/tts-models/${id}/api-key`)
+export const updateTtsModelApiKey = (id: string, apiKey: string) =>
+  request.put(`/ai/rag/tts-models/${id}/api-key`, { apiKey })
+export const createTtsModel = (data: any) => request.post('/ai/rag/tts-models', data)
+export const updateTtsModel = (id: string, data: any) => request.put(`/ai/rag/tts-models/${id}`, data)
+export const deleteTtsModel = (id: string) => request.delete(`/ai/rag/tts-models/${id}`)
+export const getAsrModels = () => request.get('/ai/rag/asr-models')
+export const getAsrModelPage = (params: AiManagementPageParams) =>
+  request.get('/ai/rag/asr-models/page', { params })
+export const discoverAsrModels = (data: ModelDiscoveryPayload) =>
+  request.post('/ai/rag/asr-models/discover', data)
+export const getAsrModelApiKey = (id: string) => request.get(`/ai/rag/asr-models/${id}/api-key`)
+export const updateAsrModelApiKey = (id: string, apiKey: string) =>
+  request.put(`/ai/rag/asr-models/${id}/api-key`, { apiKey })
+export const createAsrModel = (data: any) => request.post('/ai/rag/asr-models', data)
+export const updateAsrModel = (id: string, data: any) => request.put(`/ai/rag/asr-models/${id}`, data)
+export const deleteAsrModel = (id: string) => request.delete(`/ai/rag/asr-models/${id}`)
 export const syncRagIndex = (knowledgeBaseId?: string) =>
   request.post('/ai/rag/sync', undefined, {
     timeout: 0,

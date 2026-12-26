@@ -9,10 +9,14 @@ import com.collect.ai.entity.AiModelProvider;
 import com.collect.ai.entity.AiRagChatModel;
 import com.collect.ai.entity.AiRagRerankModel;
 import com.collect.ai.entity.AiRagVectorModel;
+import com.collect.ai.entity.AiAsrModel;
+import com.collect.ai.entity.AiTtsModel;
 import com.collect.ai.mapper.AiModelProviderMapper;
 import com.collect.ai.mapper.AiRagChatModelMapper;
 import com.collect.ai.mapper.AiRagRerankModelMapper;
 import com.collect.ai.mapper.AiRagVectorModelMapper;
+import com.collect.ai.mapper.AiAsrModelMapper;
+import com.collect.ai.mapper.AiTtsModelMapper;
 import com.collect.ai.rag.dto.ModelProviderDtos;
 import com.collect.common.exception.BizException;
 import lombok.RequiredArgsConstructor;
@@ -33,7 +37,7 @@ import java.util.Set;
 
 /**
  * 模型供应商管理：集中维护服务提供方类型、服务地址和 API Key，
- * 聊天/向量/重排模型通过 provider_id 选择供应商，保存时同步供应商的连接信息。
+ * 聊天/向量/重排/语音合成/语音识别模型通过 provider_id 选择供应商，保存时同步供应商的连接信息。
  */
 @Service
 @RequiredArgsConstructor
@@ -43,6 +47,8 @@ public class ModelProviderService {
     public static final Set<String> VECTOR_PROVIDER_TYPES = Set.of("openai", "ollama");
     public static final Set<String> RERANK_PROVIDER_TYPES =
             Set.of("openai", "dashscope", "voyage", "jina", "cohere", "siliconflow");
+    public static final Set<String> TTS_PROVIDER_TYPES = Set.of("openai", "dashscope", "siliconflow");
+    public static final Set<String> ASR_PROVIDER_TYPES = Set.of("openai", "dashscope", "siliconflow");
     public static final Set<String> SUPPORTED_PROVIDER_TYPES = Set.of(
             "openai", "vllm", "ollama", "dashscope", "voyage", "jina", "cohere", "siliconflow");
 
@@ -50,6 +56,8 @@ public class ModelProviderService {
     private final AiRagChatModelMapper chatModelMapper;
     private final AiRagVectorModelMapper vectorModelMapper;
     private final AiRagRerankModelMapper rerankModelMapper;
+    private final AiTtsModelMapper ttsModelMapper;
+    private final AiAsrModelMapper asrModelMapper;
     private final RagConfigService ragConfigService;
 
     public List<ModelProviderDtos.Response> list() {
@@ -210,6 +218,12 @@ public class ModelProviderService {
         if (!RERANK_PROVIDER_TYPES.contains(providerType) && rerankModelCount(providerId) > 0) {
             throw new BizException("该供应商已绑定重排模型，提供方类型仅支持 openai、dashscope、voyage、jina、cohere 或 siliconflow");
         }
+        if (!TTS_PROVIDER_TYPES.contains(providerType) && ttsModelCount(providerId) > 0) {
+            throw new BizException("该供应商已绑定 TTS 模型，提供方类型仅支持 openai、dashscope 或 siliconflow");
+        }
+        if (!ASR_PROVIDER_TYPES.contains(providerType) && asrModelCount(providerId) > 0) {
+            throw new BizException("该供应商已绑定 ASR 模型，提供方类型仅支持 openai、dashscope 或 siliconflow");
+        }
     }
 
     /** 供应商的连接信息（类型、地址、API Key）变更后同步到已绑定的模型，并刷新运行时配置。 */
@@ -248,6 +262,26 @@ public class ModelProviderService {
                 throw new IllegalStateException("同步重排模型供应商配置失败");
             }
         }
+        for (AiTtsModel model : ttsModelMapper.selectList(new LambdaQueryWrapper<AiTtsModel>()
+                .eq(AiTtsModel::getProviderId, provider.getId()))) {
+            model.setTtsProvider(provider.getProviderType());
+            model.setTtsBaseUrl(provider.getBaseUrl());
+            model.setApiKey(inheritedKey(model.getApiKey(), previousApiKey, nextApiKey));
+            model.setUpdateTime(now);
+            if (ttsModelMapper.updateById(model) != 1) {
+                throw new IllegalStateException("同步 TTS 模型供应商配置失败");
+            }
+        }
+        for (AiAsrModel model : asrModelMapper.selectList(new LambdaQueryWrapper<AiAsrModel>()
+                .eq(AiAsrModel::getProviderId, provider.getId()))) {
+            model.setAsrProvider(provider.getProviderType());
+            model.setAsrBaseUrl(provider.getBaseUrl());
+            model.setApiKey(inheritedKey(model.getApiKey(), previousApiKey, nextApiKey));
+            model.setUpdateTime(now);
+            if (asrModelMapper.updateById(model) != 1) {
+                throw new IllegalStateException("同步 ASR 模型供应商配置失败");
+            }
+        }
     }
 
     /** 模型自身没有单独配置 API Key（与供应商原密钥一致）时，跟随供应商的新密钥。 */
@@ -256,7 +290,8 @@ public class ModelProviderService {
     }
 
     private long boundModelCount(Long providerId) {
-        return chatModelCount(providerId) + vectorModelCount(providerId) + rerankModelCount(providerId);
+        return chatModelCount(providerId) + vectorModelCount(providerId) + rerankModelCount(providerId)
+                + ttsModelCount(providerId) + asrModelCount(providerId);
     }
 
     private long chatModelCount(Long providerId) {
@@ -274,6 +309,16 @@ public class ModelProviderService {
                 .eq(AiRagRerankModel::getProviderId, providerId));
     }
 
+    private long ttsModelCount(Long providerId) {
+        return ttsModelMapper.selectCount(new LambdaQueryWrapper<AiTtsModel>()
+                .eq(AiTtsModel::getProviderId, providerId));
+    }
+
+    private long asrModelCount(Long providerId) {
+        return asrModelMapper.selectCount(new LambdaQueryWrapper<AiAsrModel>()
+                .eq(AiAsrModel::getProviderId, providerId));
+    }
+
     private void fillUsageCounts(List<ModelProviderDtos.Response> responses) {
         if (responses.isEmpty()) {
             return;
@@ -285,10 +330,14 @@ public class ModelProviderService {
         Map<Long, Integer> chatCounts = usageCounts(chatModelMapper, ids);
         Map<Long, Integer> vectorCounts = usageCounts(vectorModelMapper, ids);
         Map<Long, Integer> rerankCounts = usageCounts(rerankModelMapper, ids);
+        Map<Long, Integer> ttsCounts = usageCounts(ttsModelMapper, ids);
+        Map<Long, Integer> asrCounts = usageCounts(asrModelMapper, ids);
         for (ModelProviderDtos.Response response : responses) {
             response.setChatModelCount(chatCounts.getOrDefault(response.getId(), 0));
             response.setVectorModelCount(vectorCounts.getOrDefault(response.getId(), 0));
             response.setRerankModelCount(rerankCounts.getOrDefault(response.getId(), 0));
+            response.setTtsModelCount(ttsCounts.getOrDefault(response.getId(), 0));
+            response.setAsrModelCount(asrCounts.getOrDefault(response.getId(), 0));
         }
     }
 

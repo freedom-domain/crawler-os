@@ -14,6 +14,10 @@ import com.collect.ai.rag.dto.ChunkStrategyRequest;
 import com.collect.ai.rag.dto.ChunkStrategyResponse;
 import com.collect.ai.rag.dto.RerankModelRequest;
 import com.collect.ai.rag.dto.RerankModelResponse;
+import com.collect.ai.rag.dto.TtsModelRequest;
+import com.collect.ai.rag.dto.TtsModelResponse;
+import com.collect.ai.rag.dto.AsrModelRequest;
+import com.collect.ai.rag.dto.AsrModelResponse;
 import com.collect.ai.rag.dto.AiAssistantDtos;
 import com.collect.ai.rag.dto.AiAssistantRoleDtos;
 import com.collect.ai.rag.dto.AiKnowledgeBaseDtos;
@@ -29,6 +33,8 @@ import com.collect.ai.rag.service.RagService;
 import com.collect.ai.rag.service.VectorModelService;
 import com.collect.ai.rag.service.ChunkStrategyService;
 import com.collect.ai.rag.service.RerankModelService;
+import com.collect.ai.rag.service.TtsModelService;
+import com.collect.ai.rag.service.AsrModelService;
 import com.collect.common.exception.BizException;
 import com.collect.common.result.R;
 import com.collect.common.security.LoginUtils;
@@ -60,6 +66,8 @@ public class RagController {
     private final ChunkStrategyService chunkStrategyService;
     private final ChatModelService chatModelService;
     private final RerankModelService rerankModelService;
+    private final TtsModelService ttsModelService;
+    private final AsrModelService asrModelService;
     private final ModelDiscoveryService modelDiscoveryService;
     private final ModelProviderService modelProviderService;
     private final AiAssistantService aiAssistantService;
@@ -556,6 +564,148 @@ public class RagController {
     public R<Void> deleteRerankModel(@PathVariable Long id) {
         requireAdmin();
         rerankModelService.delete(id);
+        return R.ok();
+    }
+
+    @Operation(summary = "读取 TTS 模型列表")
+    @GetMapping("/tts-models")
+    public R<java.util.List<TtsModelResponse>> ttsModels() {
+        requireAdmin();
+        return R.ok(ttsModelService.list());
+    }
+
+    @Operation(summary = "分页查询 TTS 模型")
+    @GetMapping("/tts-models/page")
+    public R<IPage<TtsModelResponse>> ttsModelPage(
+            @RequestParam(defaultValue = "1") long page,
+            @RequestParam(defaultValue = "15") long pageSize,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String provider,
+            @RequestParam(required = false) String apiKeyStatus,
+            @RequestParam(required = false) Long providerId) {
+        requireAdmin();
+        return R.ok(ttsModelService.page(page, pageSize, keyword, provider, apiKeyStatus, providerId));
+    }
+
+    @Operation(summary = "自动拉取 TTS 模型列表")
+    @PostMapping("/tts-models/discover")
+    public R<java.util.List<String>> discoverTtsModels(@RequestBody ModelDiscoveryRequest request) {
+        requireAdmin();
+        return R.ok(modelDiscoveryService.discoverTtsModels(request));
+    }
+
+    @Operation(summary = "读取 TTS 模型 API Key")
+    @GetMapping("/tts-models/{id}/api-key")
+    public R<String> getTtsModelApiKey(@PathVariable Long id, HttpServletResponse response) {
+        requireAdmin();
+        response.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+        response.setHeader("Pragma", "no-cache");
+        return R.ok(ttsModelService.getApiKey(id));
+    }
+
+    @Operation(summary = "更新 TTS 模型 API Key")
+    @PutMapping("/tts-models/{id}/api-key")
+    public R<Void> updateTtsModelApiKey(@PathVariable Long id,
+                                        @RequestBody TtsModelRequest request) {
+        requireAdmin();
+        if (request == null) {
+            throw new BizException("API Key 请求不能为空");
+        }
+        ttsModelService.updateApiKey(id, request.getApiKey());
+        return R.ok();
+    }
+
+    @Operation(summary = "创建 TTS 模型")
+    @PostMapping("/tts-models")
+    public R<TtsModelResponse> createTtsModel(@RequestBody TtsModelRequest request) {
+        requireAdmin();
+        return R.ok(ttsModelService.create(request));
+    }
+
+    @Operation(summary = "更新 TTS 模型")
+    @PutMapping("/tts-models/{id}")
+    public R<TtsModelResponse> updateTtsModel(@PathVariable Long id,
+                                              @RequestBody TtsModelRequest request) {
+        requireAdmin();
+        return R.ok(ttsModelService.update(id, request));
+    }
+
+    @Operation(summary = "删除 TTS 模型")
+    @DeleteMapping("/tts-models/{id}")
+    public R<Void> deleteTtsModel(@PathVariable Long id) {
+        requireAdmin();
+        ttsModelService.delete(id);
+        return R.ok();
+    }
+
+    @Operation(summary = "读取 ASR 模型列表")
+    @GetMapping("/asr-models")
+    public R<java.util.List<AsrModelResponse>> asrModels() {
+        requireAdmin();
+        return R.ok(asrModelService.list());
+    }
+
+    @Operation(summary = "分页查询 ASR 模型")
+    @GetMapping("/asr-models/page")
+    public R<IPage<AsrModelResponse>> asrModelPage(
+            @RequestParam(defaultValue = "1") long page,
+            @RequestParam(defaultValue = "15") long pageSize,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String provider,
+            @RequestParam(required = false) String apiKeyStatus,
+            @RequestParam(required = false) Long providerId) {
+        requireAdmin();
+        return R.ok(asrModelService.page(page, pageSize, keyword, provider, apiKeyStatus, providerId));
+    }
+
+    @Operation(summary = "自动拉取 ASR 模型列表")
+    @PostMapping("/asr-models/discover")
+    public R<java.util.List<String>> discoverAsrModels(@RequestBody ModelDiscoveryRequest request) {
+        requireAdmin();
+        return R.ok(modelDiscoveryService.discoverAsrModels(request));
+    }
+
+    @Operation(summary = "读取 ASR 模型 API Key")
+    @GetMapping("/asr-models/{id}/api-key")
+    public R<String> getAsrModelApiKey(@PathVariable Long id, HttpServletResponse response) {
+        requireAdmin();
+        response.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+        response.setHeader("Pragma", "no-cache");
+        return R.ok(asrModelService.getApiKey(id));
+    }
+
+    @Operation(summary = "更新 ASR 模型 API Key")
+    @PutMapping("/asr-models/{id}/api-key")
+    public R<Void> updateAsrModelApiKey(@PathVariable Long id,
+                                        @RequestBody AsrModelRequest request) {
+        requireAdmin();
+        if (request == null) {
+            throw new BizException("API Key 请求不能为空");
+        }
+        asrModelService.updateApiKey(id, request.getApiKey());
+        return R.ok();
+    }
+
+    @Operation(summary = "创建 ASR 模型")
+    @PostMapping("/asr-models")
+    public R<AsrModelResponse> createAsrModel(@RequestBody AsrModelRequest request) {
+        requireAdmin();
+        return R.ok(asrModelService.create(request));
+    }
+
+    @Operation(summary = "更新 ASR 模型")
+    @PutMapping("/asr-models/{id}")
+    public R<AsrModelResponse> updateAsrModel(@PathVariable Long id,
+                                              @RequestBody AsrModelRequest request) {
+        requireAdmin();
+        return R.ok(asrModelService.update(id, request));
+    }
+
+    @Operation(summary = "删除 ASR 模型")
+    @DeleteMapping("/asr-models/{id}")
+    public R<Void> deleteAsrModel(@PathVariable Long id) {
+        requireAdmin();
+        asrModelService.delete(id);
         return R.ok();
     }
 

@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h2>模型管理</h2>
-        <p>统一管理供应商以及大语言模型、向量模型和重排模型配置。</p>
+        <p>统一管理供应商以及大语言模型、向量模型、重排模型、TTS 和 ASR 模型配置。</p>
       </div>
     </div>
     <el-tabs :model-value="activeTab" @tab-change="changeTab">
@@ -19,6 +19,12 @@
       <el-tab-pane label="重排模型" name="rerank" lazy>
         <AiRerankModels embedded />
       </el-tab-pane>
+      <el-tab-pane label="语音合成（TTS）" name="tts" lazy>
+        <AiTtsModels embedded />
+      </el-tab-pane>
+      <el-tab-pane label="语音识别（ASR）" name="asr" lazy>
+        <AiAsrModels embedded />
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -29,12 +35,15 @@ import { useRoute, useRouter } from 'vue-router'
 import AiChatModels from '@/views/AiChatModels.vue'
 import AiVectorModels from '@/views/AiVectorModels.vue'
 import AiRerankModels from '@/views/AiRerankModels.vue'
+import AiTtsModels from '@/views/AiTtsModels.vue'
+import AiAsrModels from '@/views/AiAsrModels.vue'
 import AiModelProviders from '@/views/AiModelProviders.vue'
 
 const route = useRoute()
 const router = useRouter()
 const activeTab = computed(() => {
-  if (route.query.tab === 'provider' || route.query.tab === 'vector' || route.query.tab === 'rerank') {
+  if (route.query.tab === 'provider' || route.query.tab === 'vector' || route.query.tab === 'rerank'
+    || route.query.tab === 'tts' || route.query.tab === 'asr') {
     return route.query.tab
   }
   return 'chat'

@@ -1,0 +1,19 @@
+package com.collect.ai.rag.dto;
+
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import lombok.Data;
+
+@Data
+public class AsrModelResponse {
+    @JsonSerialize(using = ToStringSerializer.class)
+    private Long id;
+    private String name;
+    @JsonSerialize(using = ToStringSerializer.class)
+    private Long providerId;
+    private String providerName;
+    private String asrProvider;
+    private String asrBaseUrl;
+    private String asrModel;
+    private boolean apiKeyConfigured;
+}

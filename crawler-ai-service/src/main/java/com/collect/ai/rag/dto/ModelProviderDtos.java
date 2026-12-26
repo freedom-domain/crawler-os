@@ -30,5 +30,7 @@ public final class ModelProviderDtos {
         private int chatModelCount;
         private int vectorModelCount;
         private int rerankModelCount;
+        private int ttsModelCount;
+        private int asrModelCount;
     }
 }

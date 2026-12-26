@@ -60,9 +60,9 @@
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="已绑定模型" min-width="170" resizable>
+              <el-table-column label="已绑定模型" min-width="260" resizable>
                 <template #default="{ row }">
-                  <span>聊天 {{ row.chatModelCount }} · 向量 {{ row.vectorModelCount }} · 重排 {{ row.rerankModelCount }}</span>
+                  <span>聊天 {{ row.chatModelCount }} · 向量 {{ row.vectorModelCount }} · 重排 {{ row.rerankModelCount }} · 语音合成 {{ row.ttsModelCount }} · 语音识别 {{ row.asrModelCount }}</span>
                 </template>
               </el-table-column>
               <el-table-column prop="remark" label="备注" min-width="160" show-overflow-tooltip resizable />

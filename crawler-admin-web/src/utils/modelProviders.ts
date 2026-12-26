@@ -8,6 +8,8 @@ export interface ModelProvider {
   chatModelCount?: number
   vectorModelCount?: number
   rerankModelCount?: number
+  ttsModelCount?: number
+  asrModelCount?: number
 }
 
 export const PROVIDER_TYPE_LABELS: Record<string, string> = {
@@ -25,6 +27,8 @@ export const PROVIDER_TYPE_LABELS: Record<string, string> = {
 export const CHAT_PROVIDER_TYPES = ['openai', 'vllm', 'ollama']
 export const VECTOR_PROVIDER_TYPES = ['openai', 'ollama']
 export const RERANK_PROVIDER_TYPES = ['openai', 'dashscope', 'voyage', 'jina', 'cohere', 'siliconflow']
+export const TTS_PROVIDER_TYPES = ['openai', 'dashscope', 'siliconflow']
+export const ASR_PROVIDER_TYPES = ['openai', 'dashscope', 'siliconflow']
 export const ALL_PROVIDER_TYPES = [
   'openai', 'vllm', 'ollama', 'dashscope', 'voyage', 'jina', 'cohere', 'siliconflow'
 ]

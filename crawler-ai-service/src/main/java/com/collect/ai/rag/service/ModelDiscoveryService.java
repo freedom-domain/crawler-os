@@ -1,12 +1,16 @@
 package com.collect.ai.rag.service;
 
+import com.collect.ai.entity.AiAsrModel;
 import com.collect.ai.entity.AiModelProvider;
 import com.collect.ai.entity.AiRagChatModel;
 import com.collect.ai.entity.AiRagRerankModel;
 import com.collect.ai.entity.AiRagVectorModel;
+import com.collect.ai.entity.AiTtsModel;
+import com.collect.ai.mapper.AiAsrModelMapper;
 import com.collect.ai.mapper.AiRagChatModelMapper;
 import com.collect.ai.mapper.AiRagRerankModelMapper;
 import com.collect.ai.mapper.AiRagVectorModelMapper;
+import com.collect.ai.mapper.AiTtsModelMapper;
 import com.collect.ai.rag.dto.ModelDiscoveryRequest;
 import com.collect.common.exception.BizException;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +45,8 @@ public class ModelDiscoveryService {
     private final AiRagVectorModelMapper vectorModelMapper;
     private final AiRagChatModelMapper chatModelMapper;
     private final AiRagRerankModelMapper rerankModelMapper;
+    private final AiTtsModelMapper ttsModelMapper;
+    private final AiAsrModelMapper asrModelMapper;
     private final ModelProviderService providerService;
     private final ObjectMapper objectMapper;
 
@@ -72,6 +78,26 @@ public class ModelDiscoveryService {
                     return model.getApiKey();
                 });
         return fetchRerankModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey());
+    }
+
+    public List<String> discoverTtsModels(ModelDiscoveryRequest request) {
+        Endpoint endpoint = resolveEndpoint(request, ModelProviderService.TTS_PROVIDER_TYPES, "TTS 模型",
+                savedModelId -> {
+                    AiTtsModel model = ttsModelMapper.selectById(savedModelId);
+                    if (model == null) throw new BizException("TTS 模型不存在");
+                    return model.getApiKey();
+                });
+        return fetchModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey());
+    }
+
+    public List<String> discoverAsrModels(ModelDiscoveryRequest request) {
+        Endpoint endpoint = resolveEndpoint(request, ModelProviderService.ASR_PROVIDER_TYPES, "ASR 模型",
+                savedModelId -> {
+                    AiAsrModel model = asrModelMapper.selectById(savedModelId);
+                    if (model == null) throw new BizException("ASR 模型不存在");
+                    return model.getApiKey();
+                });
+        return fetchModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey());
     }
 
     /** 拉取模型列表的目标端点：优先使用所选供应商，其次使用请求中显式给出的提供方与地址（兼容旧调用）。 */
