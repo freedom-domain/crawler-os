@@ -58,6 +58,11 @@ public class TtsModelService {
         return requireModel(id).getApiKey();
     }
 
+    /** 供内部服务（语音合成）获取模型实体（含 API Key）；不存在时抛出业务异常。 */
+    public AiTtsModel requireModelEntity(Long id) {
+        return requireModel(id);
+    }
+
     @Transactional
     public void updateApiKey(Long id, String apiKey) {
         validateApiKey(apiKey);

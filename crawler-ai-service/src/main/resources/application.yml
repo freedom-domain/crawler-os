@@ -48,6 +48,7 @@ minio:
   accessKey: ${MINIO_ACCESS:minio_ZzhWQ2}
   secretKey: ${MINIO_SECRET:minio_DhYfdD}
   bucket: ${MINIO_BUCKET:crawler-knowledge}
+  tts-bucket: ${MINIO_TTS_BUCKET:crawler-tts}
 
 app:
   ai:

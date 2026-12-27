@@ -137,6 +137,14 @@ export const updateTtsModelApiKey = (id: string, apiKey: string) =>
 export const createTtsModel = (data: any) => request.post('/ai/rag/tts-models', data)
 export const updateTtsModel = (id: string, data: any) => request.put(`/ai/rag/tts-models/${id}`, data)
 export const deleteTtsModel = (id: string) => request.delete(`/ai/rag/tts-models/${id}`)
+// 语音合成：生成、历史、音频与删除
+export const ttsGenerate = (data: { modelId: string; text: string; voice?: string }) =>
+  request.post('/ai/tts/generate', data, { timeout: 180000 })
+export const ttsHistoryPage = (params: { page: number; pageSize: number; keyword?: string }) =>
+  request.get('/ai/tts/history', { params })
+export const ttsHistoryAudio = (id: string) =>
+  request.get(`/ai/tts/history/${id}/audio`, { responseType: 'blob' })
+export const deleteTtsHistory = (id: string) => request.delete(`/ai/tts/history/${id}`)
 export const getAsrModels = () => request.get('/ai/rag/asr-models')
 export const getAsrModelPage = (params: AiManagementPageParams) =>
   request.get('/ai/rag/asr-models/page', { params })
