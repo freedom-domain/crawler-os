@@ -86,7 +86,7 @@ public class MusicController {
     public R<MusicAssistAllResponse> assistAll(@RequestBody MusicAssistRequest request) {
         requireMusicPermission();
         return R.ok(ragService.generateMusicAssistAll(
-                request.getName(), request.getPrompt(), request.getLyrics(), request.getChatModelId()));
+                request.getName(), request.getStyle(), request.getPrompt(), request.getLyrics(), request.getChatModelId()));
     }
 
     @Operation(summary = "播放生成音频（支持 Range 流式播放）")

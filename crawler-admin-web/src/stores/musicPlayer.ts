@@ -1,0 +1,58 @@
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+import type { MusicPlayerTrack } from '@/components/MusicPlayer.vue'
+
+/** MusicPlayer 组件对外暴露的方法（组件挂载时注册到 store） */
+interface MusicPlayerControls {
+  restart: () => void
+  addToPlaylist: (track: MusicPlayerTrack) => void
+  removeFromPlaylist: (id: string | number) => void
+}
+
+/**
+ * 全局音乐播放器 store：MusicPlayer 挂载在 Layout.vue，跨页面持续播放；
+ * 播放器组件挂载时注册自身方法，音乐生成等页面通过本 store 与播放器交互。
+ */
+export const useMusicPlayerStore = defineStore('musicPlayer', () => {
+  /** 当前曲目：变化时播放器自动加载并播放 */
+  const currentTrack = ref<MusicPlayerTrack | null>(null)
+
+  /** 播放器组件注册的方法集合（组件未挂载时为 null） */
+  let controls: MusicPlayerControls | null = null
+
+  /** 注册/注销播放器方法（MusicPlayer 挂载/卸载时调用） */
+  const registerControls = (instance: MusicPlayerControls | null) => {
+    controls = instance
+  }
+
+  /** 播放曲目：当前曲目则从头播放，否则切换曲目 */
+  const play = (track: MusicPlayerTrack) => {
+    if (currentTrack.value && String(currentTrack.value.id) === String(track.id)) {
+      controls?.restart()
+      return
+    }
+    currentTrack.value = track
+  }
+
+  /** 同步播放器内部切曲（播放列表切歌/上一首下一首/刷新恢复） */
+  const setTrack = (track: MusicPlayerTrack | null) => {
+    currentTrack.value = track
+  }
+
+  /** 加入播放列表（按 ID 去重由播放器处理） */
+  const addToPlaylist = (track: MusicPlayerTrack) => {
+    controls?.addToPlaylist(track)
+  }
+
+  /** 按曲目 ID 从播放列表移除 */
+  const removeFromPlaylist = (id: string | number) => {
+    controls?.removeFromPlaylist(id)
+  }
+
+  /** 清空当前曲目（播放器关闭按钮/记录被删除） */
+  const clearTrack = () => {
+    currentTrack.value = null
+  }
+
+  return { currentTrack, registerControls, play, setTrack, addToPlaylist, removeFromPlaylist, clearTrack }
+})

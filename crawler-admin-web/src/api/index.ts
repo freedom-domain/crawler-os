@@ -169,6 +169,7 @@ export const musicAssist = (data: {
 }) => request.post('/ai/music/assist', data)
 export const musicAssistAll = (data: {
   name?: string
+  style?: string
   prompt?: string
   lyrics?: string
   chatModelId?: string

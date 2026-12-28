@@ -11,6 +11,8 @@ public class MusicAssistRequest {
     private String name;
     /** 当前音乐风格描述（作为上下文，可空） */
     private String prompt;
+    /** 用户选择/指定的音乐风格（一键生成用，可空；空则由风格描述决定） */
+    private String style;
     /** 当前歌词（作为上下文，可空） */
     private String lyrics;
     /** 指定聊天模型 ID（可空；空则使用默认聊天模型） */

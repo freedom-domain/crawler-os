@@ -3,285 +3,91 @@
     <div class="page-header">
       <div>
         <h2>音乐生成</h2>
-        <p>使用 ACE music 服务根据风格描述与歌词生成音乐，可播放、下载并管理生成历史。</p>
+        <p>使用 ACE music 服务根据风格描述与歌词生成音乐，可播放、下载并管理音乐列表。</p>
       </div>
     </div>
 
-    <el-row :gutter="16">
-      <el-col :xs="24" :lg="10">
-        <el-card>
-          <template #header>
-            <div
-              class="card-header-row"
-              style="display: flex; align-items: center; justify-content: space-between; width: 100%"
-            >
-              <span>生成配置</span>
-              <el-button
-                type="primary"
-                size="small"
-                :icon="MagicStick"
-                title="根据风格描述一键生成名称、描述和歌词"
-                @click="openAssistAll"
-              >
-                一键生成
-              </el-button>
-            </div>
+    <el-card>
+      <template #header>
+        <div class="card-header-row">
+          <span>音乐列表</span>
+          <el-button type="primary" :icon="Headset" @click="openConfigDrawer">新建生成</el-button>
+        </div>
+      </template>
+      <div class="history-toolbar">
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="按风格描述搜索"
+          style="width: 260px"
+          @keyup.enter="search"
+          @clear="search"
+        />
+        <div>
+          <el-button type="primary" :icon="Search" :loading="loading" @click="search">搜索</el-button>
+          <el-button :icon="Refresh" :loading="loading" @click="resetFilters">重置</el-button>
+        </div>
+      </div>
+
+      <div class="table-scroll-wrapper">
+        <el-table :data="list" v-loading="loading" stripe resizable border>
+          <template #empty>
+            <el-empty v-if="!loading" description="暂无生成记录" />
           </template>
-          <el-form label-position="top" @submit.prevent="generate">
-            <el-form-item label="AI 模型">
-              <el-select
-                v-model="selectedChatModelId"
-                placeholder="选择聊天模型"
-                clearable
-                filterable
-                style="width: 100%"
-              >
-                <el-option
-                  v-for="model in chatModels"
-                  :key="model.id"
-                  :label="model.name + (model.defaultModel ? '（默认）' : '')"
-                  :value="String(model.id)"
-                />
-              </el-select>
-              <div class="form-hint">用于 AI 生成名称、描述和歌词；留空则使用系统默认模型</div>
-            </el-form-item>
-            <el-form-item label="名称（可选）">
-              <el-input
-                v-model="name"
-                clearable
-                maxlength="128"
-                placeholder="留空则按风格描述自动命名，生成后可重命名"
-              >
-                <template #append>
-                  <el-button
-                    :icon="MagicStick"
-                    :loading="assistLoading === 'name'"
-                    title="AI 生成名称"
-                    @click="assist('name')"
-                  />
+          <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip resizable>
+            <template #default="{ row }">
+              {{ row.name }}
+              <el-tag v-if="row.status === 'GENERATING'" size="small" type="warning">生成中</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="createTime" label="时间" min-width="180" resizable>
+            <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
+          </el-table-column>
+          <el-table-column prop="modelName" label="模型" min-width="110" show-overflow-tooltip resizable />
+          <el-table-column prop="prompt" label="风格描述" min-width="200" show-overflow-tooltip resizable />
+          <el-table-column prop="durationSec" label="时长" width="80" align="center" resizable>
+            <template #default="{ row }">{{ row.durationSec }}s</template>
+          </el-table-column>
+          <el-table-column prop="elapsedMs" label="耗时" width="110" align="center">
+            <template #default="{ row }">{{ row.elapsedMs ? formatElapsed(row.elapsedMs) : '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="seed" label="Seed" width="90" align="center" show-overflow-tooltip resizable />
+          <el-table-column prop="audioSize" label="大小" width="90" align="center" resizable>
+            <template #default="{ row }">{{ row.status === 'GENERATING' ? '—' : formatSize(row.audioSize) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="180" fixed="right" align="center" resizable>
+            <template #default="{ row }">
+              <el-button link type="primary" :disabled="row.status === 'GENERATING'" @click="playRecord(row)">播放</el-button>
+              <el-button link type="primary" @click="regenerate(row)">再次生成</el-button>
+              <el-dropdown trigger="click" popper-class="music-row-operation-menu"
+                @command="(command: string) => handleRowCommand(command, row)">
+                <el-button link class="action-more-btn" title="更多操作"><el-icon><MoreFilled /></el-icon></el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="download" :icon="Download" :disabled="row.status === 'GENERATING'">下载音频</el-dropdown-item>
+                    <el-dropdown-item v-if="row.lyrics" command="lyrics" :icon="Document">歌词</el-dropdown-item>
+                    <el-dropdown-item command="add-playlist" :icon="FolderAdd" :disabled="row.status === 'GENERATING'">加入播放列表</el-dropdown-item>
+                    <el-dropdown-item command="rename" :icon="EditPen">重命名</el-dropdown-item>
+                    <el-dropdown-item command="delete" :icon="Delete" divided class="is-danger">删除</el-dropdown-item>
+                  </el-dropdown-menu>
                 </template>
-              </el-input>
-            </el-form-item>
-            <el-form-item label="音乐风格描述" required>
-              <el-input
-                v-model="prompt"
-                type="textarea"
-                :rows="5"
-                maxlength="2000"
-                show-word-limit
-                placeholder="例如：Chinese ancient style (Gufeng), solemn male choir, guqin, bianzhong, steady ceremonial rhythm…"
-              />
-              <div class="ai-assist-row">
-                <el-button
-                  link
-                  type="primary"
-                  size="small"
-                  :icon="MagicStick"
-                  :loading="assistLoading === 'description'"
-                  @click="assist('description')"
-                >
-                  AI 生成描述
-                </el-button>
-              </div>
-            </el-form-item>
-            <el-form-item label="歌词（可选）">
-              <el-input
-                v-model="lyrics"
-                type="textarea"
-                :rows="8"
-                maxlength="20000"
-                show-word-limit
-                placeholder="留空表示纯音乐；支持 [前奏]/[主歌]/[副歌] 等段落标记"
-              />
-              <div class="ai-assist-row">
-                <el-button
-                  link
-                  type="primary"
-                  size="small"
-                  :icon="MagicStick"
-                  :loading="assistLoading === 'lyrics'"
-                  @click="assist('lyrics')"
-                >
-                  AI 生成歌词
-                </el-button>
-              </div>
-            </el-form-item>
-            <el-row :gutter="12">
-              <el-col :span="12">
-                <el-form-item label="时长（秒）">
-                  <el-input-number v-model="durationSec" :min="1" :max="600" style="width: 100%" />
-                </el-form-item>
-              </el-col>
-              <el-col :span="12">
-                <el-form-item label="随机种子">
-                  <el-input-number v-model="seed" :min="0" :max="2147483647" style="width: 100%" />
-                </el-form-item>
-              </el-col>
-            </el-row>
-            <el-row :gutter="12">
-              <el-col :span="12">
-                <el-form-item label="推理步数">
-                  <el-input-number v-model="steps" :min="1" :max="50" style="width: 100%" />
-                </el-form-item>
-              </el-col>
-              <el-col :span="12">
-                <el-form-item label="循环深度">
-                  <el-input-number v-model="loopDepth" :min="1" :max="8" style="width: 100%" />
-                </el-form-item>
-              </el-col>
-            </el-row>
-            <el-row :gutter="12">
-              <el-col :span="12">
-                <el-form-item label="采样器模式">
-                  <el-input v-model="samplerMode" clearable maxlength="32" placeholder="默认 ab3" />
-                </el-form-item>
-              </el-col>
-              <el-col :span="12">
-                <el-form-item label="语言">
-                  <el-input v-model="language" clearable maxlength="16" placeholder="默认 auto" />
-                </el-form-item>
-              </el-col>
-            </el-row>
-            <el-form-item>
-              <el-button
-                type="primary"
-                :icon="Headset"
-                :loading="generating"
-                @click="generate"
-              >
-                {{ generating ? '生成中…' : '开始生成' }}
-              </el-button>
-              <span class="form-hint inline-hint">长时长歌曲可能需要数分钟，生成会在后台继续，完成后可在历史中查看结果</span>
-            </el-form-item>
-          </el-form>
-        </el-card>
+              </el-dropdown>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
 
-        <el-card v-if="current" class="result-card">
-          <template #header>生成结果</template>
-          <div class="result-meta">
-            <span>名称：{{ current.name }}</span>
-            <span>模型：{{ current.modelName }}</span>
-            <span>时长：{{ current.durationSec }} 秒</span>
-            <span>Seed：{{ current.seed }}</span>
-            <span v-if="current.sampleRate">采样率：{{ current.sampleRate }} Hz</span>
-            <span v-if="current.channels">声道：{{ current.channels }}</span>
-            <span>大小：{{ formatSize(current.audioSize) }}</span>
-            <span v-if="current.elapsedMs">耗时：{{ formatDuration(current.elapsedMs) }}</span>
-            <span>时间：{{ formatDateTime(current.createTime) }}</span>
-          </div>
-          <div class="result-label">风格描述</div>
-          <div class="result-text">{{ current.prompt }}</div>
-          <template v-if="current.lyrics">
-            <div class="result-label">歌词</div>
-            <div class="result-text">{{ current.lyrics }}</div>
-          </template>
-          <div class="result-actions">
-            <el-button :icon="Download" @click="downloadRecord(current)">下载音频</el-button>
-            <el-button v-if="current.lyrics" :icon="Document" @click="openLyricsPreview(current)">歌词</el-button>
-            <el-button :icon="RefreshRight" :disabled="generating" @click="regenerate(current)">再次生成</el-button>
-          </div>
-        </el-card>
-
-        <el-card v-else-if="generatingRecord" class="result-card">
-          <template #header>生成中</template>
-          <div class="result-meta">
-            <span>名称：{{ generatingRecord.name }}</span>
-            <span>时长：{{ generatingRecord.durationSec }} 秒</span>
-            <span>Seed：{{ generatingRecord.seed }}</span>
-            <span>时间：{{ formatDateTime(generatingRecord.createTime) }}</span>
-          </div>
-          <div class="result-label">风格描述</div>
-          <div class="result-text">{{ generatingRecord.prompt }}</div>
-          <div class="generating-hint">
-            <el-icon class="is-loading"><Loading /></el-icon>
-            生成仍在后台进行，完成后自动显示结果
-          </div>
-        </el-card>
-      </el-col>
-
-      <el-col :xs="24" :lg="14">
-        <el-card>
-          <template #header>生成历史</template>
-          <div class="history-toolbar">
-            <el-input
-              v-model="keyword"
-              clearable
-              placeholder="按风格描述搜索"
-              style="width: 260px"
-              @keyup.enter="search"
-              @clear="search"
-            />
-            <div>
-              <el-button type="primary" :icon="Search" :loading="loading" @click="search">搜索</el-button>
-              <el-button :icon="Refresh" :loading="loading" @click="resetFilters">重置</el-button>
-            </div>
-          </div>
-
-          <div class="table-scroll-wrapper">
-            <el-table :data="list" v-loading="loading" stripe resizable border>
-              <template #empty>
-                <el-empty v-if="!loading" description="暂无生成记录" />
-              </template>
-              <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip resizable>
-                <template #default="{ row }">
-                  {{ row.name }}
-                  <el-tag v-if="row.status === 'GENERATING'" size="small" type="warning">生成中</el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column prop="createTime" label="时间" min-width="180" resizable>
-                <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
-              </el-table-column>
-              <el-table-column prop="modelName" label="模型" min-width="110" show-overflow-tooltip resizable />
-              <el-table-column prop="prompt" label="风格描述" min-width="200" show-overflow-tooltip resizable />
-              <el-table-column prop="durationSec" label="时长" width="80" align="center" resizable>
-                <template #default="{ row }">{{ row.durationSec }}s</template>
-              </el-table-column>
-              <el-table-column prop="seed" label="Seed" width="90" align="center" show-overflow-tooltip resizable />
-              <el-table-column prop="audioSize" label="大小" width="90" align="center" resizable>
-                <template #default="{ row }">{{ row.status === 'GENERATING' ? '—' : formatSize(row.audioSize) }}</template>
-              </el-table-column>
-              <el-table-column label="操作" width="180" fixed="right" align="center" resizable>
-                <template #default="{ row }">
-                  <el-button link type="primary" :disabled="row.status === 'GENERATING'" @click="playRecord(row)">播放</el-button>
-                  <el-button link type="primary" :disabled="generating" @click="regenerate(row)">再次生成</el-button>
-                  <el-dropdown trigger="click" popper-class="music-row-operation-menu"
-                    @command="(command: string) => handleRowCommand(command, row)">
-                    <el-button link class="action-more-btn" title="更多操作"><el-icon><MoreFilled /></el-icon></el-button>
-                    <template #dropdown>
-                      <el-dropdown-menu>
-                        <el-dropdown-item command="download" :icon="Download" :disabled="row.status === 'GENERATING'">下载音频</el-dropdown-item>
-                        <el-dropdown-item v-if="row.lyrics" command="lyrics" :icon="Document">歌词</el-dropdown-item>
-                        <el-dropdown-item command="add-playlist" :icon="FolderAdd" :disabled="row.status === 'GENERATING'">加入播放列表</el-dropdown-item>
-                        <el-dropdown-item command="rename" :icon="EditPen">重命名</el-dropdown-item>
-                        <el-dropdown-item command="delete" :icon="Delete" divided class="is-danger">删除</el-dropdown-item>
-                      </el-dropdown-menu>
-                    </template>
-                  </el-dropdown>
-                </template>
-              </el-table-column>
-            </el-table>
-          </div>
-
-          <el-pagination
-            v-if="total"
-            class="pagination"
-            v-model:current-page="page"
-            v-model:page-size="size"
-            :total="total"
-            :page-sizes="[10, 15, 20, 50]"
-            layout="total, sizes, prev, pager, next, jumper"
-            @change="loadData"
-          />
-        </el-card>
-      </el-col>
-    </el-row>
-
-    <MusicPlayer
-      ref="playerRef"
-      :track="currentTrack"
-      @clear="currentTrack = null"
-      @track-change="handleTrackChange"
-    />
+      <el-pagination
+        v-if="total"
+        class="pagination"
+        v-model:current-page="page"
+        v-model:page-size="size"
+        :total="total"
+        :page-sizes="[10, 15, 20, 50]"
+        layout="total, sizes, prev, pager, next, jumper"
+        @change="loadData"
+      />
+    </el-card>
 
     <el-dialog v-model="lyricsDialogVisible" title="歌词预览" width="680px">
       <template v-if="lyricsRecord">
@@ -308,14 +114,28 @@
       append-to-body
     >
       <el-form label-position="top">
-        <el-form-item label="音乐风格描述" required>
+        <el-form-item label="音乐风格">
+          <el-select
+            v-model="assistAllStyle"
+            filterable
+            clearable
+            placeholder="选择音乐风格，或留空由下方描述决定"
+            style="width: 100%"
+          >
+            <el-option-group v-for="group in MUSIC_STYLE_GROUPS" :key="group.label" :label="group.label">
+              <el-option v-for="style in group.styles" :key="style" :label="style" :value="style" />
+            </el-option-group>
+          </el-select>
+          <div class="form-hint">AI 将围绕所选风格创作；也可不选风格，仅用描述指定</div>
+        </el-form-item>
+        <el-form-item label="音乐风格描述">
           <el-input
             v-model="assistAllPrompt"
             type="textarea"
             :rows="4"
             maxlength="2000"
             show-word-limit
-            placeholder="描述你想要的歌曲风格、情绪、意境、乐器…"
+            placeholder="可选：补充情绪、意境、乐器、节奏等细节…"
           />
         </el-form-item>
         <el-form-item label="AI 模型">
@@ -345,7 +165,7 @@
           </el-descriptions-item>
         </el-descriptions>
       </div>
-      <el-empty v-else :image-size="72" description="输入描述后点击「开始生成」，结果将展示在这里" />
+      <el-empty v-else :image-size="72" description="选择风格或输入描述后点击「开始生成」，结果将展示在这里" />
 
       <template #footer>
         <el-button @click="assistAllDialogVisible = false">关闭</el-button>
@@ -355,13 +175,167 @@
         <el-button v-if="assistAllResult" type="success" @click="applyAssistAll">应用到表单</el-button>
       </template>
     </el-dialog>
+
+    <el-drawer
+      v-model="configDrawerVisible"
+      direction="rtl"
+      size="min(560px, 94vw)"
+      :show-close="false"
+      :close-on-click-modal="false"
+      append-to-body
+      class="music-config-drawer"
+    >
+      <template #header>
+        <div class="drawer-header-row">
+          <strong class="drawer-title">生成配置</strong>
+          <div class="drawer-header-actions">
+            <el-button
+              type="primary"
+              size="small"
+              :icon="MagicStick"
+              title="根据风格描述一键生成名称、描述和歌词"
+              @click="openAssistAll"
+            >
+              一键生成
+            </el-button>
+            <el-button link aria-label="关闭生成配置" title="关闭" @click="configDrawerVisible = false">
+              <el-icon><Close /></el-icon>
+            </el-button>
+          </div>
+        </div>
+      </template>
+
+      <el-form label-position="top" @submit.prevent="generate">
+        <el-form-item label="AI 模型">
+          <el-select
+            v-model="selectedChatModelId"
+            placeholder="选择聊天模型"
+            clearable
+            filterable
+            style="width: 100%"
+          >
+            <el-option
+              v-for="model in chatModels"
+              :key="model.id"
+              :label="model.name + (model.defaultModel ? '（默认）' : '')"
+              :value="String(model.id)"
+            />
+          </el-select>
+          <div class="form-hint">用于 AI 生成名称、描述和歌词；留空则使用系统默认模型</div>
+        </el-form-item>
+        <el-form-item label="名称（可选）">
+          <el-input
+            v-model="name"
+            clearable
+            maxlength="128"
+            placeholder="留空则按风格描述自动命名，生成后可重命名"
+          >
+            <template #append>
+              <el-button
+                :icon="MagicStick"
+                :loading="assistLoading === 'name'"
+                title="AI 生成名称"
+                @click="assist('name')"
+              />
+            </template>
+          </el-input>
+        </el-form-item>
+        <el-form-item label="音乐风格描述" required>
+          <el-input
+            v-model="prompt"
+            type="textarea"
+            :rows="5"
+            maxlength="2000"
+            show-word-limit
+            placeholder="例如：Chinese ancient style (Gufeng), solemn male choir, guqin, bianzhong, steady ceremonial rhythm…"
+          />
+          <div class="ai-assist-row">
+            <el-button
+              link
+              type="primary"
+              size="small"
+              :icon="MagicStick"
+              :loading="assistLoading === 'description'"
+              @click="assist('description')"
+            >
+              AI 生成描述
+            </el-button>
+          </div>
+        </el-form-item>
+        <el-form-item label="歌词（可选）">
+          <el-input
+            v-model="lyrics"
+            type="textarea"
+            :rows="8"
+            maxlength="20000"
+            show-word-limit
+            placeholder="留空表示纯音乐；支持 [前奏]/[主歌]/[副歌] 等段落标记"
+          />
+          <div class="ai-assist-row">
+            <el-button
+              link
+              type="primary"
+              size="small"
+              :icon="MagicStick"
+              :loading="assistLoading === 'lyrics'"
+              @click="assist('lyrics')"
+            >
+              AI 生成歌词
+            </el-button>
+          </div>
+        </el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="时长（秒）">
+              <el-input-number v-model="durationSec" :min="1" :max="600" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="随机种子">
+              <el-input-number v-model="seed" :min="0" :max="2147483647" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="推理步数">
+              <el-input-number v-model="steps" :min="1" :max="50" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="循环深度">
+              <el-input-number v-model="loopDepth" :min="1" :max="8" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="采样器模式">
+              <el-input v-model="samplerMode" clearable maxlength="32" placeholder="默认 ab3" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="语言">
+              <el-input v-model="language" clearable maxlength="16" placeholder="默认 auto" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-form>
+
+      <template #footer>
+        <div class="drawer-footer">
+          <span class="form-hint">长时长歌曲可能需要数分钟，生成会在后台继续，完成后可在音乐列表中查看结果</span>
+          <el-button type="primary" :icon="Headset" @click="generate">开始生成</el-button>
+        </div>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, Delete, Download, Document, EditPen, FolderAdd, Headset, Loading, MagicStick, MoreFilled, Refresh, RefreshRight, Search } from '@element-plus/icons-vue'
+import { Close, CopyDocument, Delete, Download, Document, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search } from '@element-plus/icons-vue'
 import {
   deleteMusicHistory,
   getChatModels,
@@ -374,24 +348,42 @@ import {
   musicHistoryPage,
   renameMusicHistory
 } from '@/api'
-import MusicPlayer from '@/components/MusicPlayer.vue'
+import { useMusicPlayerStore } from '@/stores/musicPlayer'
 import { confirm } from '@/utils/confirm'
 import { formatDateTime } from '@/utils/dateTime'
+
+/** 随机种子：生成 [0, 2147483647) 内的随机整数 */
+const randomSeed = () => Math.floor(Math.random() * 2147483647)
 
 const name = ref('')
 const prompt = ref('')
 const lyrics = ref('')
-const durationSec = ref(30)
-const seed = ref(42)
+const durationSec = ref(200)
+const seed = ref(randomSeed())
 const steps = ref(15)
 const samplerMode = ref('ab3')
 const loopDepth = ref(2)
 const language = ref('auto')
-const generating = ref(false)
 
-const current = ref<any>(null)
-const currentTrack = ref<any>(null)
-const playerRef = ref<InstanceType<typeof MusicPlayer> | null>(null)
+/** 生成配置抽屉显隐：由「音乐列表」卡片右上角「新建生成」或历史记录「再次生成」触发 */
+const configDrawerVisible = ref(false)
+
+/** 打开生成配置抽屉：先清空为默认配置，「新建生成」始终从空白开始（「再次生成」流程不走本函数，直接回填参数） */
+const openConfigDrawer = () => {
+  name.value = ''
+  prompt.value = ''
+  lyrics.value = ''
+  durationSec.value = 200
+  seed.value = randomSeed()
+  steps.value = 15
+  samplerMode.value = 'ab3'
+  loopDepth.value = 2
+  language.value = 'auto'
+  configDrawerVisible.value = true
+}
+
+/** 全局播放器：挂载在 Layout.vue，跨页面持续播放 */
+const musicPlayerStore = useMusicPlayerStore()
 
 const list = ref<any[]>([])
 const loading = ref(false)
@@ -450,22 +442,9 @@ const fetchAudioBlob = async (id: string): Promise<Blob> => {
   return response instanceof Blob ? response : response.data
 }
 
-/** 播放历史记录：新曲目交给底部播放器加载；重复点击同一曲目则从头播放。 */
+/** 播放历史记录：曲目交给全局播放器加载；重复点击同一曲目则从头播放。 */
 const playRecord = (record: any) => {
-  current.value = record
-  if (currentTrack.value?.id === record.id) {
-    playerRef.value?.restart()
-    return
-  }
-  currentTrack.value = record
-}
-
-/** 播放器内部切换曲目（点击播放列表项/自动播下一首）时同步页面选中状态。 */
-const handleTrackChange = (track: any) => {
-  currentTrack.value = track
-  if (track) {
-    current.value = track
-  }
+  musicPlayerStore.play(record)
 }
 
 const downloadRecord = async (record: any) => {
@@ -540,25 +519,20 @@ const openLyricsPreview = (record: any) => {
   lyricsDialogVisible.value = true
 }
 
-const randomSeed = () => Math.floor(Math.random() * 2147483647)
-
-/** 再次生成：用该记录的参数回填表单并重新随机种子（同种子会生成完全相同的音频）；不自动提交，由用户调整后点击「开始生成」。 */
+/** 再次生成：用该记录的参数回填表单并重新随机种子（同种子会生成完全相同的音频）；打开生成配置抽屉，不自动提交，由用户调整后点击「开始生成」。 */
 const regenerate = (record: any) => {
-  if (generating.value) {
-    ElMessage.warning('当前有生成任务进行中，请稍后再试')
-    return
-  }
   const originalSeed = record.seed
   name.value = record.name || ''
   prompt.value = record.prompt || ''
   lyrics.value = record.lyrics || ''
-  durationSec.value = record.durationSec || 30
+  durationSec.value = record.durationSec || 200
   steps.value = record.steps || 15
   samplerMode.value = record.samplerMode || 'ab3'
   loopDepth.value = record.loopDepth || 2
   language.value = record.language || 'auto'
   const newSeed = randomSeed()
   seed.value = newSeed
+  configDrawerVisible.value = true
   ElMessage.info(`已回填参数并重新随机种子：${newSeed}（原种子 ${originalSeed}），可调整后点击「开始生成」`)
 }
 
@@ -594,11 +568,25 @@ const assist = async (type: 'name' | 'description' | 'lyrics') => {
 
 const assistAllLoading = ref(false)
 const assistAllDialogVisible = ref(false)
+/** 一键生成可选的音乐风格（按大类分组）：值即风格名，随请求传给后端 AI 创作 */
+const MUSIC_STYLE_GROUPS: Array<{ label: string; styles: string[] }> = [
+  { label: '流行/都市', styles: ['流行 Pop', '说唱 Rap', '嘻哈 Hip-Hop', 'R&B', '灵魂乐 Soul', '放克 Funk'] },
+  { label: '摇滚', styles: ['摇滚 Rock', '朋克 Punk', '金属 Metal'] },
+  { label: '电子', styles: ['电子 Electronic', '舞曲 Dance/EDM', '氛围 Ambient', '新世纪 New Age'] },
+  { label: '爵士/蓝调', styles: ['爵士 Jazz', '蓝调 Blues'] },
+  { label: '古典/严肃', styles: ['古典 Classical', '歌剧 Opera'] },
+  { label: '民谣/乡村', styles: ['民谣 Folk', '乡村 Country'] },
+  { label: '世界音乐', styles: ['雷鬼 Reggae', '拉丁 Latin', '波萨诺瓦 Bossa Nova', '探戈 Tango'] },
+  { label: '中国风', styles: ['古风 Chinese ancient style', '国风 Chinese style', '民族 Chinese ethnic folk', '戏曲 Chinese opera'] },
+  { label: '功能/其他', styles: ['轻音乐 Easy Listening', '影视游戏原声 Soundtrack', '儿童 Children'] }
+]
+const assistAllStyle = ref('')
 const assistAllPrompt = ref('')
 const assistAllResult = ref<{ name?: string; description?: string; lyrics?: string } | null>(null)
 
-/** 打开一键生成弹窗：重置内部内容（清空描述输入与上次生成结果），AI 模型沿用当前选择 */
+/** 打开一键生成弹窗：重置内部内容（清空风格、描述输入与上次生成结果），AI 模型沿用当前选择 */
 const openAssistAll = () => {
+  assistAllStyle.value = ''
   assistAllPrompt.value = ''
   assistAllResult.value = null
   assistAllDialogVisible.value = true
@@ -606,8 +594,10 @@ const openAssistAll = () => {
 
 /** 弹窗内生成：单次 AI 调用同时产出名称/描述/歌词，结果展示在弹窗中（不直接改表单） */
 const runAssistAll = async () => {
-  if (!assistAllPrompt.value.trim()) {
-    ElMessage.warning('请先输入音乐风格描述')
+  const style = assistAllStyle.value.trim()
+  const desc = assistAllPrompt.value.trim()
+  if (!style && !desc) {
+    ElMessage.warning('请先选择音乐风格或输入风格描述')
     return
   }
   if (assistAllLoading.value) return
@@ -615,7 +605,8 @@ const runAssistAll = async () => {
   try {
     const res: any = await musicAssistAll({
       name: name.value.trim() || undefined,
-      prompt: assistAllPrompt.value.trim(),
+      style: style || undefined,
+      prompt: desc || undefined,
       lyrics: lyrics.value || undefined,
       chatModelId: selectedChatModelId.value || undefined
     })
@@ -644,15 +635,13 @@ const applyAssistAll = () => {
 }
 
 /**
- * 生成任务完成后交给播放器：若播放器已有歌曲（播放或暂停中），不打断它，
- * 只把新歌加入播放列表；播放器空闲时才加载并播放新歌。结果卡片始终显示最新结果。
+ * 生成任务完成后交给播放器：一律先加入播放列表（播放器内去重并提示）；
+ * 若播放器已有歌曲（播放或暂停中）不打断它，播放器空闲时才加载并播放新歌。
  */
 const handleGeneratedTrack = (record: any) => {
-  current.value = record
-  if (currentTrack.value) {
-    playerRef.value?.addToPlaylist(record)
-  } else {
-    currentTrack.value = record
+  musicPlayerStore.addToPlaylist(record)
+  if (!musicPlayerStore.currentTrack) {
+    musicPlayerStore.play(record)
   }
 }
 
@@ -661,7 +650,9 @@ const generate = async () => {
     ElMessage.warning('请输入音乐风格描述')
     return
   }
-  generating.value = true
+  // 提交生成请求后立即关闭抽屉：后端异步生成、请求即时返回，可连续提交多个任务排队；完成状态由轮询跟踪
+  configDrawerVisible.value = false
+  page.value = 1
   try {
     const res: any = await musicGenerate({
       name: name.value.trim() || undefined,
@@ -674,20 +665,21 @@ const generate = async () => {
       loopDepth: loopDepth.value,
       language: language.value.trim() || undefined
     })
-    ElMessage.success('生成完成')
-    page.value = 1
+    // 后端即时返回「生成中」记录：刷新列表显示条目，并加入轮询跟踪直至完成/失败
     await loadData()
-    handleGeneratedTrack(res.data)
+    if (res?.data?.id != null) {
+      trackRecord(res.data)
+    }
   } catch {
-    // 请求拦截器已提示错误
-  } finally {
-    generating.value = false
+    // 请求拦截器已提示错误（提交阶段失败）；重新打开抽屉并保留已填配置，便于用户修正后直接重试
+    configDrawerVisible.value = true
   }
 }
 
-/** 被跟踪的进行中任务（页面刷新后回显）：用于在结果区显示「生成中」卡片 */
-const generatingRecord = ref<any>(null)
 let pollingTimer: ReturnType<typeof setInterval> | null = null
+
+/** 进行中的生成任务 ID（含排队）：共享一个轮询定时器，逐个查询直至完成或失败 */
+const pendingRecordIds = new Set<string>()
 
 const stopPolling = () => {
   if (pollingTimer) {
@@ -696,37 +688,44 @@ const stopPolling = () => {
   }
 }
 
-/**
- * 轮询进行中任务的状态（页面刷新后回显用）：记录完成时展示结果；
- * 记录已不存在（生成失败被清理或用户取消）时结束进行中状态。
- */
-const pollRecord = (record: any) => {
-  stopPolling()
-  generatingRecord.value = record
-  generating.value = true
-  pollingTimer = setInterval(async () => {
+const pollPendingRecords = async () => {
+  await Promise.all([...pendingRecordIds].map(async (id) => {
     try {
-      const res: any = await musicHistoryDetail(String(record.id))
+      const res: any = await musicHistoryDetail(id)
       const data = res?.data
       if (data && data.status !== 'GENERATING') {
-        stopPolling()
-        generating.value = false
-        generatingRecord.value = null
+        pendingRecordIds.delete(id)
         ElMessage.success(`《${data.name}》生成完成`)
         handleGeneratedTrack(data)
-        await loadData()
+        void loadData()
       }
     } catch (e: any) {
-      // 仅当记录已不存在时结束状态；网络抖动等临时错误继续轮询
+      // 仅当记录已不存在时结束（生成失败被清理或用户取消）；网络抖动等临时错误继续轮询
       if (String(e?.message || '').includes('不存在')) {
-        stopPolling()
-        generating.value = false
-        generatingRecord.value = null
+        pendingRecordIds.delete(id)
         ElMessage.warning('生成任务已结束（失败或已取消）')
-        await loadData()
+        void loadData()
       }
     }
-  }, 5000)
+  }))
+  if (pendingRecordIds.size === 0) {
+    stopPolling()
+  }
+}
+
+/**
+ * 跟踪一个生成任务（会话内提交与页面刷新后回显共用）：加入待处理集合并启动共享轮询；
+ * 记录完成时展示结果并交给播放器，记录已不存在（生成失败被清理或用户取消）时结束跟踪。
+ */
+const trackRecord = (record: any) => {
+  const id = String(record.id)
+  if (pendingRecordIds.has(id)) return
+  pendingRecordIds.add(id)
+  if (!pollingTimer) {
+    pollingTimer = setInterval(() => {
+      void pollPendingRecords()
+    }, 5000)
+  }
 }
 
 const removeRecord = async (record: any) => {
@@ -738,13 +737,10 @@ const removeRecord = async (record: any) => {
   try {
     await deleteMusicHistory(record.id)
     ElMessage.success('已删除')
-    if (current.value?.id === record.id) {
-      current.value = null
+    if (musicPlayerStore.currentTrack?.id === record.id) {
+      musicPlayerStore.clearTrack()
     }
-    if (currentTrack.value?.id === record.id) {
-      currentTrack.value = null
-    }
-    playerRef.value?.removeFromPlaylist(record.id)
+    musicPlayerStore.removeFromPlaylist(record.id)
     if (list.value.length === 1 && page.value > 1) {
       page.value -= 1
     }
@@ -761,7 +757,7 @@ const handleRowCommand = (command: string, record: any) => {
   } else if (command === 'lyrics') {
     openLyricsPreview(record)
   } else if (command === 'add-playlist') {
-    playerRef.value?.addToPlaylist(record)
+    musicPlayerStore.addToPlaylist(record)
   } else if (command === 'rename') {
     renameRecord(record)
   } else if (command === 'delete') {
@@ -792,11 +788,9 @@ const renameRecord = async (record: any) => {
     const res: any = await renameMusicHistory(record.id, newName)
     if (!res) return
     record.name = res.data
-    if (current.value?.id === record.id) {
-      current.value.name = res.data
-    }
-    if (currentTrack.value?.id === record.id) {
-      currentTrack.value.name = res.data
+    const playerTrack = musicPlayerStore.currentTrack
+    if (playerTrack && playerTrack.id === record.id) {
+      playerTrack.name = res.data
     }
     ElMessage.success('名称已更新')
   } catch {
@@ -811,19 +805,24 @@ const formatSize = (bytes: any) => {
   return `${value} B`
 }
 
-const formatDuration = (ms: any) => {
-  const value = Number(ms || 0)
-  if (value >= 1000) return `${(value / 1000).toFixed(1)} 秒`
-  return `${value} 毫秒`
+/** 格式化生成耗时：不足 1 秒按毫秒、不足 1 分钟按秒、1 分钟及以上按「X 分 Y 秒」；生成中（0）由列模板显示「—」 */
+const formatElapsed = (ms: any) => {
+  const value = Math.max(0, Math.round(Number(ms || 0)))
+  if (value < 1000) return `${value} 毫秒`
+  const seconds = value / 1000
+  if (seconds < 60) return `${seconds.toFixed(1)} 秒`
+  const minutes = Math.floor(seconds / 60)
+  return `${minutes} 分 ${Math.round(seconds - minutes * 60)} 秒`
 }
 
 onMounted(async () => {
   await Promise.all([loadData(), loadChatModels()])
-  // 页面刷新回显：存在生成中的任务时继续显示并轮询其结果
-  const generatingRow = list.value.find((row: any) => row.status === 'GENERATING')
-  if (generatingRow) {
-    pollRecord(generatingRow)
-  }
+  // 页面刷新回显：跟踪所有生成中/排队的任务（完成后提示、交给播放器并刷新列表）
+  list.value.forEach((row: any) => {
+    if (row.status === 'GENERATING') {
+      trackRecord(row)
+    }
+  })
 })
 
 onUnmounted(() => {
@@ -841,56 +840,6 @@ onUnmounted(() => {
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.5;
-}
-
-.inline-hint {
-  margin-left: 10px;
-}
-
-.result-card {
-  margin-top: 16px;
-}
-
-.result-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  margin-top: 10px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
-
-.result-label {
-  margin-top: 10px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-
-.result-text {
-  margin-top: 4px;
-  max-height: 140px;
-  overflow-y: auto;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-regular);
-  font-size: 13px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.result-actions {
-  margin-top: 12px;
-}
-
-.generating-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 12px;
-  color: var(--el-color-warning);
-  font-size: 13px;
 }
 
 .history-toolbar {
@@ -952,7 +901,7 @@ onUnmounted(() => {
   padding-top: 2px;
 }
 
-/* 卡片标题行：标题左、操作按钮右 */
+/* 卡片标题行：标题左、操作按钮右（音乐列表右上角「新建生成」触发抽屉） */
 .card-header-row {
   display: flex;
   justify-content: space-between;
@@ -980,5 +929,43 @@ onUnmounted(() => {
   font-family: inherit;
   font-size: 13px;
   line-height: 1.7;
+}
+
+/* 生成配置抽屉：头部标题左、操作右；底部提示左、生成按钮右 */
+.drawer-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+}
+
+.drawer-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-900);
+}
+
+.drawer-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.drawer-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.drawer-footer .form-hint {
+  flex: 1;
+  text-align: left;
+}
+
+:global(.music-config-drawer .el-drawer__header) {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--chrome-line);
 }
 </style>

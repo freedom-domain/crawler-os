@@ -45,6 +45,8 @@ import java.util.Base64;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** 音乐生成：调用 ACE music 兼容的 /v1/tasks/run 接口生成音频，保存到 MinIO 并记录历史与生成参数。 */
 @Slf4j
@@ -95,7 +97,18 @@ public class MusicGenerationService {
     @Value("${minio.music-bucket:crawler-music}")
     private String musicBucket;
 
-    /** 提交一次音乐生成：校验参数，调用音乐生成服务，音频写入 MinIO 后落库。 */
+    /**
+     * 生成任务后台执行线程池：/generate 只做参数校验、落库占位与任务提交，立即返回「生成中」记录，
+     * 避免分钟级生成期间长连接被网关超时切断（504）；单线程串行执行（音乐服务通常一次只处理一个任务）。
+     * 守护线程：进程退出时在途任务被中断，残留的 GENERATING 记录由下次启动的 cleanStaleGeneratingRecords 清理。
+     */
+    private final ExecutorService generateExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "music-generate");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    /** 提交一次音乐生成：校验参数并落库占位，生成任务在后台线程执行，请求立即返回。 */
     public MusicGenerationResponse generate(Long userId, MusicGenerateRequest request) {
         if (request == null) {
             throw new BizException("请提供音乐生成参数");
@@ -111,7 +124,7 @@ public class MusicGenerationService {
         if (lyrics.codePointCount(0, lyrics.length()) > MAX_LYRICS_LENGTH) {
             throw new BizException("歌词不能超过 " + MAX_LYRICS_LENGTH + " 个字符");
         }
-        int durationSec = request.getDurationSec() == null ? 30 : request.getDurationSec();
+        int durationSec = request.getDurationSec() == null ? 200 : request.getDurationSec();
         if (durationSec < MIN_DURATION_SEC || durationSec > MAX_DURATION_SEC) {
             throw new BizException("时长必须在 " + MIN_DURATION_SEC + "-" + MAX_DURATION_SEC + " 秒之间");
         }
@@ -161,51 +174,63 @@ public class MusicGenerationService {
         record.setUpdateTime(now);
         generationMapper.insert(record);
 
-        MusicResult music;
-        try {
-            music = synthesize(prompt, lyrics, durationSec, seed, steps, samplerMode, loopDepth, language);
-        } catch (Exception e) {
-            // 生成失败：移除生成中记录，避免历史里留下永久的"生成中"幽灵记录
-            generationMapper.deleteById(record.getId());
-            throw e;
+        // 提交后台生成任务：请求立即返回「生成中」记录，完成状态由前端轮询历史跟踪，
+        // 避免分钟级生成期间长连接被网关超时切断（504）
+        generateExecutor.submit(() -> runGeneration(record, prompt, lyrics, durationSec, seed, steps,
+                samplerMode, loopDepth, language));
+        return toResponse(record);
+    }
+
+    /**
+     * 后台生成任务：合成音频并写入 MinIO、更新记录为已完成。
+     * 生成/上传失败或任务被取消时清理已上传文件并删除记录，前端轮询发现记录不存在即提示用户。
+     */
+    private void runGeneration(AiMusicGeneration record, String prompt, String lyrics, int durationSec, int seed,
+                               int steps, String samplerMode, int loopDepth, String language) {
+        // 任务可能排队等待了一段时间：记录若在排队期间被用户删除（即取消），直接跳过，避免浪费合成时间
+        if (generationMapper.selectById(record.getId()) == null) {
+            log.info("生成记录 {} 已不存在（排队期间被取消），跳过本次任务", record.getId());
+            return;
         }
-        // 音频与歌词共用同一 UUID：music/<uuid>.wav 与 music/<uuid>.txt（无歌词时不生成歌词文件）
-        String baseName = UUID.randomUUID().toString().replace("-", "");
-        String audioObjectName = "music/" + baseName + ".wav";
-        String lyricsObjectName = StringUtils.hasText(lyrics) ? "music/" + baseName + ".txt" : null;
+        String audioObjectName = null;
+        String lyricsObjectName = null;
         try {
+            MusicResult music = synthesize(prompt, lyrics, durationSec, seed, steps, samplerMode, loopDepth, language);
+            // 音频与歌词共用同一 UUID：music/<uuid>.wav 与 music/<uuid>.txt（无歌词时不生成歌词文件）
+            String baseName = UUID.randomUUID().toString().replace("-", "");
+            audioObjectName = "music/" + baseName + ".wav";
+            lyricsObjectName = StringUtils.hasText(lyrics) ? "music/" + baseName + ".txt" : null;
             uploadAudio(music.bytes(), audioObjectName);
             if (lyricsObjectName != null) {
                 uploadLyricsText(lyrics, lyricsObjectName);
             }
-        } catch (BizException e) {
-            // 上传失败时尽力清理已写入的对象，避免 MinIO 残留孤儿文件
-            removeObjectQuietly(musicBucket, audioObjectName);
+            record.setAudioBucket(musicBucket);
+            record.setAudioObject(audioObjectName);
+            record.setLyricsObject(lyricsObjectName);
+            record.setAudioFormat("wav");
+            record.setAudioSize((long) music.bytes().length);
+            record.setSampleRate(music.sampleRate());
+            record.setChannels(music.channels());
+            record.setElapsedMs(music.elapsedMs());
+            record.setStatus(STATUS_COMPLETED);
+            record.setUpdateTime(LocalDateTime.now());
+            if (generationMapper.updateById(record) == 0) {
+                // 记录在生成期间被用户删除（即取消任务）：清理已上传文件，丢弃生成结果
+                log.warn("生成记录 {} 在生成期间被删除，丢弃生成结果", record.getId());
+                removeObjectQuietly(musicBucket, audioObjectName);
+                removeObjectQuietly(musicBucket, lyricsObjectName);
+            }
+        } catch (Exception e) {
+            // 生成或上传失败：清理已上传对象并删除记录，前端轮询发现记录不存在即提示用户
+            log.warn("音乐生成失败: id={}, 原因={}", record.getId(), e.getMessage());
+            if (audioObjectName != null) {
+                removeObjectQuietly(musicBucket, audioObjectName);
+            }
             if (lyricsObjectName != null) {
                 removeObjectQuietly(musicBucket, lyricsObjectName);
             }
             generationMapper.deleteById(record.getId());
-            throw e;
         }
-
-        record.setAudioBucket(musicBucket);
-        record.setAudioObject(audioObjectName);
-        record.setLyricsObject(lyricsObjectName);
-        record.setAudioFormat("wav");
-        record.setAudioSize((long) music.bytes().length);
-        record.setSampleRate(music.sampleRate());
-        record.setChannels(music.channels());
-        record.setElapsedMs(music.elapsedMs());
-        record.setStatus(STATUS_COMPLETED);
-        record.setUpdateTime(LocalDateTime.now());
-        if (generationMapper.updateById(record) == 0) {
-            // 记录在生成期间被用户删除（即取消任务）：清理已上传文件，丢弃本次生成结果
-            log.warn("生成记录 {} 在生成期间被删除，丢弃生成结果", record.getId());
-            removeObjectQuietly(musicBucket, audioObjectName);
-            removeObjectQuietly(musicBucket, lyricsObjectName);
-            throw new BizException("生成任务已取消");
-        }
-        return toResponse(record);
     }
 
     /** 分页查询当前用户的生成历史，按 ID 倒序；keyword 匹配风格描述。 */

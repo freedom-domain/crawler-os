@@ -156,6 +156,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowDown, ArrowRight, CircleClose, DArrowLeft, DArrowRight, Headset, List, Loading, RefreshRight, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
+import { useMusicPlayerStore } from '@/stores/musicPlayer'
 import { formatDateTime } from '@/utils/dateTime'
 
 /** 播放器曲目信息：来自音乐生成历史记录。 */
@@ -173,6 +174,9 @@ const emit = defineEmits<{
   /** 播放器内部切换当前曲目（点击播放列表项/自动播下一首）时通知父页面同步选中状态 */
   'track-change': [track: MusicPlayerTrack | null]
 }>()
+
+/** 全局播放器 store：组件挂载时把自身方法注册进去，供页面跨路由调用 */
+const musicPlayerStore = useMusicPlayerStore()
 
 const VOLUME_STORAGE_KEY = 'crawler-music-player-volume'
 const PLAYLIST_STORAGE_KEY = 'crawler-music-playlist'
@@ -377,6 +381,7 @@ const loadTrack = (track: MusicPlayerTrack | null) => {
   currentTime.value = 0
   duration.value = 0
   error.value = ''
+  lastPersistedSec = -1
   if (!track) {
     audioUrl.value = ''
     loading.value = false
@@ -415,9 +420,20 @@ const restart = () => {
   audio.play().catch(() => {})
 }
 
+/** 播放位置持久化的节流标记：每 5 秒最多写一次 localStorage，避免 timeupdate 高频写入 */
+let lastPersistedSec = -1
+const POSITION_PERSIST_INTERVAL_SEC = 5
+
 const onTimeUpdate = () => {
   const audio = audioRef.value
-  if (audio) currentTime.value = audio.currentTime
+  if (!audio) return
+  currentTime.value = audio.currentTime
+  // 播放中周期性持久化位置：否则位置停留在上次播放/暂停时刻，刷新后总是从头开始
+  const sec = Math.floor(audio.currentTime)
+  if (sec !== lastPersistedSec && sec % POSITION_PERSIST_INTERVAL_SEC === 0 && props.track) {
+    lastPersistedSec = sec
+    persistCurrent(props.track, audio.currentTime, playing.value)
+  }
 }
 
 const onLoadedMetadata = () => {
@@ -494,6 +510,11 @@ const onSeek = (value: number | number[]) => {
   if (!audio || !Number.isFinite(target)) return
   audio.currentTime = target
   currentTime.value = target
+  // 拖动进度后立即持久化，刷新时从新位置恢复
+  if (props.track) {
+    lastPersistedSec = Math.floor(target)
+    persistCurrent(props.track, target, playing.value)
+  }
 }
 
 const onVolumeChange = (value: number | number[]) => {
@@ -575,13 +596,10 @@ const playNext = () => {
   if (target) emit('track-change', target)
 }
 
-/** 关闭按钮：有当前曲目时停止播放；仅剩播放列表时清空列表（播放器随之隐藏）。 */
+/** 关闭按钮：一键完全关闭——停止播放并清空播放列表，播放器随之隐藏（曲目随时可从历史记录重新播放/入列）。 */
 const handleClose = () => {
-  if (props.track) {
-    emit('clear')
-  } else {
-    clearPlaylist()
-  }
+  emit('clear')
+  clearPlaylist()
 }
 
 defineExpose({ restart, addToPlaylist, removeFromPlaylist })
@@ -617,6 +635,8 @@ const onBeforeUnload = () => {
 
 onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
+  // 注册播放器方法到全局 store，页面（如音乐生成）通过 store 调用播放/播放列表操作
+  musicPlayerStore.registerControls({ restart, addToPlaylist, removeFromPlaylist })
   // 刷新恢复：把上次的当前曲目交回父页面同步选中状态，播放器随之加载并按原播放状态续播
   if (persistedCurrent) {
     resumePosition = persistedCurrent.position
@@ -629,6 +649,7 @@ onBeforeUnmount(() => {
   audioRef.value?.pause()
   window.removeEventListener('beforeunload', onBeforeUnload)
   stopGestureResume()
+  musicPlayerStore.registerControls(null)
   if (props.track) {
     persistCurrent(props.track, currentTime.value, playing.value)
   }
@@ -636,18 +657,14 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* 全局播放器底栏：Layout.vue 中 el-main 的兄弟节点，固定在内容区底部，不随页面内容滚动 */
 .music-player {
-  position: sticky;
-  bottom: 0;
-  z-index: 20;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px 16px;
-  margin-top: 16px;
   padding: 12px 16px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
+  border-top: 1px solid var(--chrome-line);
   background: var(--el-bg-color-overlay);
   box-shadow: var(--el-box-shadow-lighter);
 }

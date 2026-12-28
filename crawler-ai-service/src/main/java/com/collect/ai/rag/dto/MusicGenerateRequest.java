@@ -11,7 +11,7 @@ public class MusicGenerateRequest {
     private String prompt;
     /** 歌词（可选，空字符串表示纯音乐） */
     private String lyrics;
-    /** 时长（秒），默认 30 */
+    /** 时长（秒），默认 200 */
     private Integer durationSec;
     /** 随机种子，默认 42 */
     private Integer seed;

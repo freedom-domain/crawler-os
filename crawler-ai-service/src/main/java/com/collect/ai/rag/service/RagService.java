@@ -2077,23 +2077,24 @@ public class RagService {
     }
 
     /**
-     * AI 一键生成：根据用户输入的音乐风格描述，单次调用聊天模型同时产出
+     * AI 一键生成：根据用户指定的音乐风格（可附补充描述），单次调用聊天模型同时产出
      * 歌曲名称、风格描述与歌词（保证三者风格一致），供音乐生成表单一次性填充。
      */
-    public MusicAssistAllResponse generateMusicAssistAll(String name, String prompt, String lyrics, Long chatModelId) {
-        if (!assistHasText(prompt)) {
-            throw new BizException("请先输入音乐风格描述");
+    public MusicAssistAllResponse generateMusicAssistAll(String name, String style, String prompt, String lyrics, Long chatModelId) {
+        if (!assistHasText(prompt) && !assistHasText(style)) {
+            throw new BizException("请先选择音乐风格或输入风格描述");
         }
-        String systemPrompt = "你是一位音乐创作助手。根据用户提供的音乐风格描述，一次性创作一首完整的歌曲。"
+        String systemPrompt = "你是一位音乐创作助手。根据用户指定的音乐风格（可附补充描述），一次性创作一首完整的歌曲。"
                 + "输出一个合法 JSON 对象，且仅输出该 JSON（不要 Markdown 代码围栏、不要任何解释），包含三个字段："
                 + "name=简洁贴切的中文歌曲名称（不超过20字）；"
                 + "description=详细的音乐风格描述（涵盖曲风/流派、情绪氛围、主要乐器、节奏速度、人声类型，"
-                + "用于 AI 音乐生成，风格术语可中英混合）；"
+                + "用于 AI 音乐生成，风格术语可中英混合；若用户指定了音乐风格，须以该风格为核心展开）；"
                 + "lyrics=完整歌词（用 [前奏]、[主歌]、[副歌]、[Bridge]、[尾奏] 等段落标记，贴合风格意境；"
                 + "若为纯音乐则返回空字符串）。";
 
         StringBuilder user = new StringBuilder();
-        user.append("音乐风格描述：").append(prompt.trim()).append('\n');
+        if (assistHasText(style)) user.append("音乐风格：").append(style.trim()).append('\n');
+        if (assistHasText(prompt)) user.append("音乐风格描述：").append(prompt.trim()).append('\n');
         if (assistHasText(name)) user.append("歌曲名称参考：").append(name.trim()).append('\n');
         if (assistHasText(lyrics)) user.append("歌词参考：\n").append(lyrics.trim()).append('\n');
         user.append("请据此创作这首歌的名称、风格描述与歌词。");

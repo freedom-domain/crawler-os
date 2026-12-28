@@ -115,6 +115,13 @@
           </keep-alive>
         </router-view>
       </el-main>
+
+      <!-- 全局音乐播放器：内容区底部的常驻底栏，始终可见、不随页面内容滚动；无曲目且无播放列表时自动隐藏 -->
+      <MusicPlayer
+        :track="musicPlayerStore.currentTrack"
+        @clear="musicPlayerStore.clearTrack()"
+        @track-change="musicPlayerStore.setTrack"
+      />
     </el-container>
   </el-container>
 </template>
@@ -124,8 +131,10 @@ import { ref, computed, onMounted, onBeforeUnmount, defineComponent, h, nextTick
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useThemeStore } from '@/stores/theme'
+import { useMusicPlayerStore } from '@/stores/musicPlayer'
 import { getMenu } from '@/api'
 import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
+import MusicPlayer from '@/components/MusicPlayer.vue'
 import { ElIcon, ElSubMenu, ElMenuItem } from 'element-plus'
 import { confirm } from '@/utils/confirm'
 import { menuIconLibrary } from '@/utils/menuIcons'
@@ -135,6 +144,7 @@ const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const themeStore = useThemeStore()
+const musicPlayerStore = useMusicPlayerStore()
 // 主题切换：浅色 / 纯黑
 const themeIcon = computed(() => (themeStore.mode === 'light' ? Moon : Sunny))
 const themeModeTitle = computed(() =>
