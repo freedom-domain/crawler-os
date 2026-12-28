@@ -2061,10 +2061,9 @@ public class RagService {
                     : root.path("choices").path(0).path("message").path("content");
             String content = readChatContent(contentNode);
             if (!assistHasText(content)) {
-                JsonNode reasoningNode = root.path("choices").path(0).path("message").path("reasoning_content");
-                if (reasoningNode.isTextual()) {
-                    content = reasoningNode.asText();
-                }
+                // 不回退到 reasoning_content：那是模型的思考过程，直接返回会把思考内容带进表单
+                logAssistEmptyContent("assist", root, rag);
+                throw new BizException("AI 未生成有效内容，请重试");
             }
             return cleanAssistContent(content);
         } catch (BizException e) {
@@ -2127,10 +2126,9 @@ public class RagService {
                     : root.path("choices").path(0).path("message").path("content");
             String content = readChatContent(contentNode);
             if (!assistHasText(content)) {
-                JsonNode reasoningNode = root.path("choices").path(0).path("message").path("reasoning_content");
-                if (reasoningNode.isTextual()) {
-                    content = reasoningNode.asText();
-                }
+                // 不回退到 reasoning_content：那是模型的思考过程，直接返回会把思考内容带进表单
+                logAssistEmptyContent("assist-all", root, rag);
+                throw new BizException("AI 未生成有效内容，请重试");
             }
             return parseMusicAssistAll(content);
         } catch (BizException e) {
@@ -2209,6 +2207,16 @@ public class RagService {
         String text = content.trim();
         text = text.replaceAll("^```(?:\\w+)?\\s*", "").replaceAll("\\s*```$", "").trim();
         return text;
+    }
+
+    /** 音乐辅助模型返回空正文时记录诊断信息：finish_reason 与是否带思考内容，便于定位推理模型把输出长度耗在思考上的情况。 */
+    private void logAssistEmptyContent(String task, JsonNode root, RagProperties.Rag rag) {
+        JsonNode choice = root.path("choices").path(0);
+        boolean hasReasoning = choice.path("message").path("reasoning_content").isTextual()
+                || root.path("message").path("thinking").isTextual();
+        log.warn("AI 辅助生成音乐文本正文为空: task={}, model={}, finishReason={}, hasReasoning={}",
+                task, safeLogValue(rag.getChatModel(), 128),
+                safeLogValue(choice.path("finish_reason").asText(""), 32), hasReasoning);
     }
 
     private boolean assistHasText(String value) {
