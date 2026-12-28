@@ -1,0 +1,829 @@
+<template>
+  <audio
+    v-if="track"
+    ref="audioRef"
+    :src="audioUrl"
+    preload="auto"
+    @timeupdate="onTimeUpdate"
+    @loadedmetadata="onLoadedMetadata"
+    @ended="onEnded"
+    @error="onAudioError"
+    @play="onPlay"
+    @pause="onPause"
+  />
+  <!-- 收起态：整体缩小为右下角悬浮方框，点击展开；audio 元素在条件分支之外，收起不中断播放 -->
+  <div
+    v-if="collapsed && (track || playlist.length)"
+    class="music-player-mini"
+    :title="track ? `展开播放器：${track.name}` : '展开播放器'"
+    @click="toggleCollapsed"
+  >
+    <el-icon><VideoPause v-if="playing" /><VideoPlay v-else /></el-icon>
+  </div>
+  <!-- 展开态：完整播放器条 -->
+  <div v-else-if="track || playlist.length" class="music-player">
+    <div class="player-info">
+      <div class="player-title" :title="error || undefined">
+        <el-icon v-if="loading" class="is-loading"><Loading /></el-icon>
+        <span>{{ playerTitle }}</span>
+      </div>
+      <div class="player-sub">
+        <template v-if="track">
+          <span v-if="track.durationSec">时长 {{ track.durationSec }} 秒</span>
+          <span v-if="track.createTime">{{ formatDateTime(track.createTime) }}</span>
+          <span v-if="!loading && !error">格式 {{ String(track.audioFormat || 'wav').toUpperCase() }}</span>
+        </template>
+        <span v-else>共 {{ playlist.length }} 首，点击播放从列表首曲开始</span>
+      </div>
+    </div>
+    <div class="player-controls">
+      <el-button
+        circle
+        text
+        :disabled="!playlist.length"
+        title="上一首"
+        @click="playPrevious"
+      >
+        <el-icon><DArrowLeft /></el-icon>
+      </el-button>
+      <el-button
+        circle
+        type="primary"
+        :disabled="loading || !!error || (!track && !playlist.length)"
+        :title="playing ? '暂停' : '播放'"
+        @click="onPlayPauseClick"
+      >
+        <el-icon><VideoPause v-if="playing" /><VideoPlay v-else /></el-icon>
+      </el-button>
+      <el-button
+        circle
+        text
+        :disabled="!playlist.length"
+        title="下一首"
+        @click="playNext"
+      >
+        <el-icon><DArrowRight /></el-icon>
+      </el-button>
+      <el-button
+        circle
+        text
+        class="player-mode-btn"
+        :title="`播放模式：${playModeLabel}（点击切换）`"
+        @click="cyclePlayMode"
+      >
+        <el-icon>
+          <ArrowRight v-if="playMode === 'sequential'" />
+          <RefreshRight v-else />
+        </el-icon>
+        <span v-if="playMode === 'singleLoop'" class="mode-one">1</span>
+      </el-button>
+      <span class="player-time">{{ formatTime(currentTime) }}</span>
+      <el-slider
+        class="player-progress"
+        size="small"
+        :model-value="currentTime"
+        :max="duration || 0"
+        :step="1"
+        :show-tooltip="false"
+        :disabled="loading || !duration || !!error"
+        @input="onSeek"
+      />
+      <span class="player-time">{{ formatTime(duration) }}</span>
+      <el-icon class="player-volume-icon" title="音量"><Headset /></el-icon>
+      <el-slider
+        class="player-volume"
+        size="small"
+        :model-value="volume"
+        :min="0"
+        :max="100"
+        :step="1"
+        :show-tooltip="false"
+        @input="onVolumeChange"
+      />
+      <el-popover placement="top-end" trigger="click" :width="380" popper-class="music-playlist-popover">
+        <template #reference>
+          <el-badge :value="playlist.length" :max="99" :hidden="!playlist.length" class="player-playlist-badge">
+            <el-button circle text title="播放列表">
+              <el-icon><List /></el-icon>
+            </el-button>
+          </el-badge>
+        </template>
+        <div class="playlist-panel">
+          <div class="playlist-header">
+            <span class="playlist-title">播放列表（{{ playlist.length }} 首）</span>
+            <el-button v-if="playlist.length" link type="danger" size="small" @click="clearPlaylist">清空</el-button>
+          </div>
+          <div class="playlist-items">
+            <el-empty
+              v-if="!playlist.length"
+              description="暂无歌曲：在历史记录「更多」菜单中选择「加入播放列表」"
+              :image-size="56"
+            />
+            <div
+              v-for="(item, index) in playlist"
+              :key="`${item.id}-${index}`"
+              class="playlist-item"
+              :class="{ 'is-current': track && String(item.id) === String(track.id) }"
+              @click="playPlaylistItem(item)"
+            >
+              <span class="playlist-index">{{ index + 1 }}</span>
+              <div class="playlist-item-info">
+                <div class="playlist-item-name">{{ item.name || `曲目 #${item.id}` }}</div>
+                <div class="playlist-item-meta">
+                  <span v-if="item.durationSec">{{ item.durationSec }} 秒</span>
+                  <span v-if="item.createTime">{{ formatDateTime(item.createTime) }}</span>
+                </div>
+              </div>
+              <el-button link type="danger" title="从播放列表移除" @click.stop="removeAt(index)">
+                <el-icon><CircleClose /></el-icon>
+              </el-button>
+            </div>
+          </div>
+        </div>
+      </el-popover>
+      <el-button circle text title="收起播放器" @click="toggleCollapsed">
+        <el-icon><ArrowDown /></el-icon>
+      </el-button>
+      <el-button circle text title="关闭播放器" @click="handleClose">
+        <el-icon><CircleClose /></el-icon>
+      </el-button>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { ArrowDown, ArrowRight, CircleClose, DArrowLeft, DArrowRight, Headset, List, Loading, RefreshRight, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { useUserStore } from '@/stores/user'
+import { formatDateTime } from '@/utils/dateTime'
+
+/** 播放器曲目信息：来自音乐生成历史记录。 */
+export interface MusicPlayerTrack {
+  id: string | number
+  name?: string
+  durationSec?: number
+  createTime?: string
+  audioFormat?: string
+}
+
+const props = defineProps<{ track: MusicPlayerTrack | null }>()
+const emit = defineEmits<{
+  clear: []
+  /** 播放器内部切换当前曲目（点击播放列表项/自动播下一首）时通知父页面同步选中状态 */
+  'track-change': [track: MusicPlayerTrack | null]
+}>()
+
+const VOLUME_STORAGE_KEY = 'crawler-music-player-volume'
+const PLAYLIST_STORAGE_KEY = 'crawler-music-playlist'
+const CURRENT_STORAGE_KEY = 'crawler-music-current'
+const COLLAPSED_STORAGE_KEY = 'crawler-music-player-collapsed'
+const MODE_STORAGE_KEY = 'crawler-music-player-mode'
+
+const audioRef = ref<HTMLAudioElement | null>(null)
+const audioUrl = ref('')
+const playing = ref(false)
+const loading = ref(false)
+const error = ref('')
+const currentTime = ref(0)
+const duration = ref(0)
+const pendingPlay = ref(false)
+const volume = ref(loadVolume())
+
+function loadVolume() {
+  const saved = Number(localStorage.getItem(VOLUME_STORAGE_KEY))
+  return Number.isFinite(saved) && saved >= 0 && saved <= 100 ? saved : 70
+}
+
+const loadStoredPlaylist = (): MusicPlayerTrack[] => {
+  try {
+    const raw = localStorage.getItem(PLAYLIST_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(item => item && item.id != null)
+  } catch {
+    return []
+  }
+}
+
+const playlist = ref<MusicPlayerTrack[]>(loadStoredPlaylist())
+
+const persistPlaylist = () => {
+  try {
+    localStorage.setItem(PLAYLIST_STORAGE_KEY, JSON.stringify(playlist.value))
+  } catch {
+    // 存储失败不影响播放（如隐私模式）
+  }
+}
+
+/** 持久化的当前曲目、播放位置与播放状态：刷新后恢复播放器用 */
+interface PersistedCurrent {
+  track: MusicPlayerTrack
+  position: number
+  playing: boolean
+}
+
+const loadPersistedCurrent = (): PersistedCurrent | null => {
+  try {
+    const raw = localStorage.getItem(CURRENT_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed?.track || parsed.track.id == null) return null
+    const position = Number(parsed.position)
+    return {
+      track: parsed.track,
+      position: Number.isFinite(position) && position > 0 ? position : 0,
+      playing: parsed.playing === true
+    }
+  } catch {
+    return null
+  }
+}
+
+const persistCurrent = (track: MusicPlayerTrack | null, position: number, playing: boolean) => {
+  try {
+    if (!track) {
+      localStorage.removeItem(CURRENT_STORAGE_KEY)
+      return
+    }
+    localStorage.setItem(CURRENT_STORAGE_KEY, JSON.stringify({
+      track,
+      position: Math.max(0, Math.floor(position || 0)),
+      playing
+    }))
+  } catch {
+    // 存储失败不影响播放（如隐私模式）
+  }
+}
+
+/** 刷新恢复后的续播位置：仅恢复加载时生效一次，之后切曲从头播放 */
+let resumePosition = 0
+
+/** 刷新恢复后是否自动续播（还原刷新前的播放状态）；watch 消费一次后复位 */
+let restoreAutoPlay: boolean | null = null
+
+/** 自动播放被浏览器策略拦截时，等待用户首次交互（点击/按键/触摸）再续播 */
+let pendingGestureResume = false
+const GESTURE_EVENTS = ['pointerdown', 'keydown', 'touchstart']
+
+const stopGestureResume = () => {
+  pendingGestureResume = false
+  GESTURE_EVENTS.forEach(ev =>
+    document.removeEventListener(ev, onFirstGesture, { capture: true })
+  )
+}
+
+const onFirstGesture = () => {
+  GESTURE_EVENTS.forEach(ev =>
+    document.removeEventListener(ev, onFirstGesture, { capture: true })
+  )
+  if (!pendingGestureResume) return
+  pendingGestureResume = false
+  const audio = audioRef.value
+  // 用户首次交互：仍暂停且无错误时，从续播位置继续播放
+  if (audio && props.track && audio.paused && !error.value) {
+    audio.play().catch(() => {})
+  }
+}
+
+const enableGestureResume = () => {
+  if (pendingGestureResume) return
+  pendingGestureResume = true
+  GESTURE_EVENTS.forEach(ev =>
+    document.addEventListener(ev, onFirstGesture, { capture: true })
+  )
+}
+
+function loadCollapsed() {
+  try {
+    return localStorage.getItem(COLLAPSED_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+/** 播放器收起状态：持久化，刷新后保持 */
+const collapsed = ref(loadCollapsed())
+
+const toggleCollapsed = () => {
+  collapsed.value = !collapsed.value
+  try {
+    localStorage.setItem(COLLAPSED_STORAGE_KEY, collapsed.value ? '1' : '0')
+  } catch {
+    // 存储失败忽略（如隐私模式）
+  }
+}
+
+/** 播放模式：sequential 顺序播放（末曲停止）/ listLoop 列表循环 / singleLoop 单曲循环 */
+type PlayMode = 'sequential' | 'listLoop' | 'singleLoop'
+
+function loadPlayMode(): PlayMode {
+  try {
+    const mode = localStorage.getItem(MODE_STORAGE_KEY)
+    if (mode === 'listLoop' || mode === 'singleLoop') return mode
+  } catch {
+    // 存储失败用默认
+  }
+  return 'sequential'
+}
+
+const playMode = ref<PlayMode>(loadPlayMode())
+
+const playModeLabel = computed(() => {
+  if (playMode.value === 'listLoop') return '列表循环'
+  if (playMode.value === 'singleLoop') return '单曲循环'
+  return '顺序播放'
+})
+
+const cyclePlayMode = () => {
+  const order: PlayMode[] = ['sequential', 'listLoop', 'singleLoop']
+  const index = order.indexOf(playMode.value)
+  playMode.value = order[(index + 1) % order.length]
+  try {
+    localStorage.setItem(MODE_STORAGE_KEY, playMode.value)
+  } catch {
+    // 存储失败忽略（如隐私模式）
+  }
+}
+
+const playerTitle = computed(() => {
+  if (loading.value) return '音频加载中…'
+  if (error.value) return error.value
+  if (props.track) return props.track.name || `曲目 #${props.track.id}`
+  return '播放列表'
+})
+
+const formatTime = (seconds: number) => {
+  const total = Math.max(0, Math.floor(seconds || 0))
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+/**
+ * 构造带令牌的音频流地址：<audio> 无法携带 Authorization 头，
+ * 网关仅对音乐音频路径放行 ?token= 鉴权（见 AuthGlobalFilter）。
+ */
+const buildAudioUrl = (id: string | number) => {
+  const token = useUserStore().token || ''
+  return `/api/ai/music/history/${id}/audio?token=${encodeURIComponent(token)}`
+}
+
+/** 切换曲目：直接交给 <audio> 流式加载（渐进播放 + Range 续传），不再预先下载完整文件。 */
+const loadTrack = (track: MusicPlayerTrack | null) => {
+  audioRef.value?.pause()
+  playing.value = false
+  currentTime.value = 0
+  duration.value = 0
+  error.value = ''
+  if (!track) {
+    audioUrl.value = ''
+    loading.value = false
+    return
+  }
+  loading.value = true
+  audioUrl.value = buildAudioUrl(track.id)
+}
+
+const togglePlay = () => {
+  const audio = audioRef.value
+  if (!audio || !audioUrl.value) return
+  if (audio.paused) {
+    audio.play().catch(() => {})
+  } else {
+    audio.pause()
+  }
+}
+
+/** 主播放按钮：有当前曲目时播放/暂停；仅有播放列表时从首曲开始。 */
+const onPlayPauseClick = () => {
+  if (!props.track) {
+    if (playlist.value.length) {
+      emit('track-change', playlist.value[0])
+    }
+    return
+  }
+  togglePlay()
+}
+
+/** 从头播放当前曲目（供父组件在重复点击同一曲目时调用）。 */
+const restart = () => {
+  const audio = audioRef.value
+  if (!audio || !audioUrl.value) return
+  audio.currentTime = 0
+  audio.play().catch(() => {})
+}
+
+const onTimeUpdate = () => {
+  const audio = audioRef.value
+  if (audio) currentTime.value = audio.currentTime
+}
+
+const onLoadedMetadata = () => {
+  const audio = audioRef.value
+  if (!audio) return
+  duration.value = Number.isFinite(audio.duration) ? audio.duration : 0
+  audio.volume = volume.value / 100
+  loading.value = false
+  // 刷新恢复：从上次播放位置续播（仅恢复加载时生效一次）
+  if (resumePosition > 0 && resumePosition < duration.value) {
+    audio.currentTime = resumePosition
+    currentTime.value = resumePosition
+  }
+  resumePosition = 0
+  if (pendingPlay.value) {
+    pendingPlay.value = false
+    // 浏览器可能拦截无手势的自动播放：被拦截时等待用户首次交互再续播
+    audio.play().catch(() => enableGestureResume())
+  }
+}
+
+/** 播放时保存播放状态；刷新后据此自动续播 */
+const onPlay = () => {
+  playing.value = true
+  if (props.track) {
+    persistCurrent(props.track, currentTime.value, true)
+  }
+}
+
+/** 暂停时保存播放位置与暂停状态，供刷新后恢复 */
+const onPause = () => {
+  playing.value = false
+  if (props.track) {
+    persistCurrent(props.track, currentTime.value, false)
+  }
+}
+
+/** 播放结束：按当前播放模式切歌——单曲循环重播、列表循环末曲回首曲、顺序播放末曲停止。 */
+const onEnded = () => {
+  playing.value = false
+  currentTime.value = 0
+  const current = props.track
+  if (!current) return
+  persistCurrent(current, 0, false)
+
+  // 单曲循环：从头重播当前曲目
+  if (playMode.value === 'singleLoop') {
+    restart()
+    return
+  }
+
+  const index = playlist.value.findIndex(item => String(item.id) === String(current.id))
+  if (index < 0) return
+  if (index < playlist.value.length - 1) {
+    // 还有下一首：顺序播放 / 列表循环都直接切下一首
+    emit('track-change', playlist.value[index + 1])
+  } else if (playMode.value === 'listLoop') {
+    // 列表循环：末曲回到首曲
+    emit('track-change', playlist.value[0])
+  }
+  // 顺序播放：末曲播完即停止
+}
+
+const onAudioError = () => {
+  if (audioUrl.value) {
+    error.value = '音频播放失败'
+    loading.value = false
+  }
+}
+
+const onSeek = (value: number | number[]) => {
+  const audio = audioRef.value
+  const target = Array.isArray(value) ? value[0] : value
+  if (!audio || !Number.isFinite(target)) return
+  audio.currentTime = target
+  currentTime.value = target
+}
+
+const onVolumeChange = (value: number | number[]) => {
+  const target = Array.isArray(value) ? value[0] : value
+  volume.value = target
+  if (audioRef.value) audioRef.value.volume = target / 100
+  localStorage.setItem(VOLUME_STORAGE_KEY, String(target))
+}
+
+/** 加入播放列表（按 ID 去重）；供父页面在历史记录中调用。 */
+const addToPlaylist = (record: MusicPlayerTrack) => {
+  if (!record || record.id == null) return
+  if (playlist.value.some(item => String(item.id) === String(record.id))) {
+    ElMessage.info('该曲目已在播放列表中')
+    return
+  }
+  playlist.value.push(record)
+  persistPlaylist()
+  ElMessage.success(`已加入播放列表（共 ${playlist.value.length} 首）`)
+}
+
+/** 确保曲目在播放列表中（静默、按 ID 去重）：播放即入列，保证自动切歌与列表连续 */
+const ensureInPlaylist = (record: MusicPlayerTrack) => {
+  if (!record || record.id == null) return
+  if (playlist.value.some(item => String(item.id) === String(record.id))) return
+  playlist.value.push(record)
+  persistPlaylist()
+}
+
+const removeAt = (index: number) => {
+  const [removed] = playlist.value.splice(index, 1)
+  persistPlaylist()
+  if (removed && props.track && String(props.track.id) === String(removed.id)) {
+    emit('track-change', null)
+  }
+}
+
+/** 按曲目 ID 从播放列表移除（记录被删除时由父页面调用）。 */
+const removeFromPlaylist = (id: string | number) => {
+  const index = playlist.value.findIndex(item => String(item.id) === String(id))
+  if (index >= 0) {
+    removeAt(index)
+  }
+}
+
+const clearPlaylist = () => {
+  playlist.value = []
+  persistPlaylist()
+}
+
+/** 点击播放列表项：非当前曲目则切换播放，当前曲目则从头播放。 */
+const playPlaylistItem = (item: MusicPlayerTrack) => {
+  if (props.track && String(props.track.id) === String(item.id)) {
+    restart()
+    return
+  }
+  emit('track-change', item)
+}
+
+/** 播放列表中上一首（循环：第一首时回到最后一首；无当前曲目时播最后一首） */
+const playPrevious = () => {
+  if (!playlist.value.length) return
+  const current = props.track
+  const index = current
+    ? playlist.value.findIndex(item => String(item.id) === String(current.id))
+    : -1
+  const target = playlist.value[index <= 0 ? playlist.value.length - 1 : index - 1]
+  if (target) emit('track-change', target)
+}
+
+/** 播放列表中下一首（循环：最后一首时回到第一首；无当前曲目时播第一首） */
+const playNext = () => {
+  if (!playlist.value.length) return
+  const current = props.track
+  const index = current
+    ? playlist.value.findIndex(item => String(item.id) === String(current.id))
+    : -1
+  const target = playlist.value[(index + 1) % playlist.value.length]
+  if (target) emit('track-change', target)
+}
+
+/** 关闭按钮：有当前曲目时停止播放；仅剩播放列表时清空列表（播放器随之隐藏）。 */
+const handleClose = () => {
+  if (props.track) {
+    emit('clear')
+  } else {
+    clearPlaylist()
+  }
+}
+
+defineExpose({ restart, addToPlaylist, removeFromPlaylist })
+
+// 在 watch 的 immediate 运行前读取持久化的当前曲目，供 onMounted 恢复
+const persistedCurrent = loadPersistedCurrent()
+
+watch(() => props.track, (track, prevTrack) => {
+  // 切曲/恢复时清除上一个曲目遗留的「等待交互续播」状态
+  stopGestureResume()
+  // 恢复加载时按刷新前的播放状态决定是否自动续播；其余场景（用户点歌/列表切歌）自动播放
+  const isRestore = restoreAutoPlay !== null
+  const autoPlay = isRestore ? (restoreAutoPlay as boolean) : true
+  restoreAutoPlay = null
+  pendingPlay.value = !!track && autoPlay
+  loadTrack(track)
+  if (track) {
+    // 播放即入列（静默去重）：保证自动切歌与播放列表连续
+    ensureInPlaylist(track)
+    // 恢复加载保留已持久化的位置（避免用户未播放又刷新时丢失）；切曲从 0 开始
+    persistCurrent(track, isRestore ? resumePosition : 0, autoPlay)
+  } else if (prevTrack !== undefined) {
+    // 清空当前曲目（关闭播放器/记录被删除）：清除持久化记录；初次挂载时不删（待恢复）
+    persistCurrent(null, 0, false)
+  }
+}, { immediate: true })
+
+const onBeforeUnload = () => {
+  if (props.track) {
+    persistCurrent(props.track, currentTime.value, playing.value)
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  // 刷新恢复：把上次的当前曲目交回父页面同步选中状态，播放器随之加载并按原播放状态续播
+  if (persistedCurrent) {
+    resumePosition = persistedCurrent.position
+    restoreAutoPlay = persistedCurrent.playing
+    emit('track-change', persistedCurrent.track)
+  }
+})
+
+onBeforeUnmount(() => {
+  audioRef.value?.pause()
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  stopGestureResume()
+  if (props.track) {
+    persistCurrent(props.track, currentTime.value, playing.value)
+  }
+})
+</script>
+
+<style scoped>
+.music-player {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-bg-color-overlay);
+  box-shadow: var(--el-box-shadow-lighter);
+}
+
+/* 收起态：整体缩小为右下角悬浮方框，点击展开 */
+.music-player-mini {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-bg-color-overlay);
+  box-shadow: var(--el-box-shadow-lighter);
+  color: var(--el-color-primary);
+  font-size: 22px;
+  cursor: pointer;
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.music-player-mini:hover {
+  box-shadow: var(--el-box-shadow-light);
+  transform: translateY(-2px);
+}
+
+/* 播放模式按钮：单曲循环时右上角加「1」角标 */
+.player-mode-btn {
+  position: relative;
+}
+
+.mode-one {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--el-color-primary);
+  pointer-events: none;
+}
+
+.player-info {
+  flex: 0 1 240px;
+  min-width: 0;
+}
+
+.player-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--el-text-color-primary);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 2px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.player-controls {
+  flex: 1 1 320px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.player-time {
+  flex: none;
+  min-width: 42px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.player-progress {
+  flex: 1 1 auto;
+  min-width: 120px;
+}
+
+.player-volume-icon {
+  flex: none;
+  color: var(--el-text-color-secondary);
+}
+
+.player-volume {
+  flex: none;
+  width: 90px;
+}
+
+.player-playlist-badge {
+  flex: none;
+  line-height: 1;
+}
+
+.player-playlist-badge :deep(.el-badge__content) {
+  top: 6px;
+  right: 10px;
+}
+
+.playlist-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.playlist-title {
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.playlist-items {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.playlist-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.playlist-item:hover {
+  background: var(--el-fill-color-light);
+}
+
+.playlist-item.is-current .playlist-item-name {
+  color: var(--el-color-primary);
+  font-weight: 600;
+}
+
+.playlist-index {
+  flex: none;
+  width: 20px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.playlist-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.playlist-item-name {
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playlist-item-meta {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+</style>

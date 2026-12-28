@@ -10,14 +10,19 @@ const parseDateTime = (value: string | number | Date | null | undefined) => {
       /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?$/
     )
     if (localDateTime) {
+      // 后端返回的无时区时间是 UTC（服务 JVM 时区为 UTC，LocalDateTime.now() 即 UTC 墙钟时间）：
+      // 必须按 UTC 解析才能得到正确时间戳，再由 formatDateTime 按浏览器本地时区（上海）转换显示；
+      // 若按本地解析会把 UTC 值当成本地时间，导致显示早 8 小时
       date = new Date(
-        Number(localDateTime[1]),
-        Number(localDateTime[2]) - 1,
-        Number(localDateTime[3]),
-        Number(localDateTime[4]),
-        Number(localDateTime[5]),
-        Number(localDateTime[6]),
-        Number((localDateTime[7] || '').padEnd(3, '0').slice(0, 3))
+        Date.UTC(
+          Number(localDateTime[1]),
+          Number(localDateTime[2]) - 1,
+          Number(localDateTime[3]),
+          Number(localDateTime[4]),
+          Number(localDateTime[5]),
+          Number(localDateTime[6]),
+          Number((localDateTime[7] || '').padEnd(3, '0').slice(0, 3))
+        )
       )
     } else {
       date = new Date(value)

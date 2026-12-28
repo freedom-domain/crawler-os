@@ -1,0 +1,213 @@
+package com.collect.ai.rag.controller;
+
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.collect.ai.rag.dto.MusicAssistAllResponse;
+import com.collect.ai.rag.dto.MusicAssistRequest;
+import com.collect.ai.rag.dto.MusicGenerateRequest;
+import com.collect.ai.rag.dto.MusicGenerationResponse;
+import com.collect.ai.rag.dto.MusicRenameRequest;
+import com.collect.ai.rag.service.MusicGenerationService;
+import com.collect.ai.rag.service.RagService;
+import com.collect.common.exception.BizException;
+import com.collect.common.result.R;
+import com.collect.common.security.LoginUtils;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+@Tag(name = "AI 音乐生成")
+@RestController
+@RequestMapping("/api/ai/music")
+@RequiredArgsConstructor
+public class MusicController {
+
+    private final MusicGenerationService musicGenerationService;
+    private final RagService ragService;
+
+    @Operation(summary = "提交音乐生成")
+    @PostMapping("/generate")
+    public R<MusicGenerationResponse> generate(@RequestBody MusicGenerateRequest request) {
+        requireMusicPermission();
+        return R.ok(musicGenerationService.generate(LoginUtils.getUserId(), request));
+    }
+
+    @Operation(summary = "分页查询音乐生成历史")
+    @GetMapping("/history")
+    public R<IPage<MusicGenerationResponse>> history(
+            @RequestParam(defaultValue = "1") long page,
+            @RequestParam(defaultValue = "15") long pageSize,
+            @RequestParam(required = false) String keyword) {
+        requireMusicPermission();
+        return R.ok(musicGenerationService.page(LoginUtils.getUserId(), page, pageSize, keyword));
+    }
+
+    @Operation(summary = "查询单条生成记录（轮询生成中任务用）")
+    @GetMapping("/history/{id}")
+    public R<MusicGenerationResponse> detail(@PathVariable Long id) {
+        requireMusicPermission();
+        return R.ok(musicGenerationService.getRecord(id, LoginUtils.getUserId(), isAdmin()));
+    }
+
+    @Operation(summary = "AI 辅助生成歌词/风格描述/名称")
+    @PostMapping("/assist")
+    public R<String> assist(@RequestBody MusicAssistRequest request) {
+        requireMusicPermission();
+        return R.ok(ragService.generateMusicAssistText(
+                request.getType(), request.getName(), request.getPrompt(), request.getLyrics(),
+                request.getChatModelId()));
+    }
+
+    @Operation(summary = "AI 一键生成名称/风格描述/歌词")
+    @PostMapping("/assist-all")
+    public R<MusicAssistAllResponse> assistAll(@RequestBody MusicAssistRequest request) {
+        requireMusicPermission();
+        return R.ok(ragService.generateMusicAssistAll(
+                request.getName(), request.getPrompt(), request.getLyrics(), request.getChatModelId()));
+    }
+
+    @Operation(summary = "播放生成音频（支持 Range 流式播放）")
+    @GetMapping("/history/{id}/audio")
+    public ResponseEntity<Resource> audio(
+            @PathVariable Long id,
+            @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader) {
+        requireMusicPermission();
+        MusicGenerationService.AudioStream audio =
+                musicGenerationService.getAudioStream(id, LoginUtils.getUserId(), isAdmin(), rangeHeader);
+        // 不手动关闭流：Spring MVC 在响应体写完后才关闭，提前关闭会导致 IOException: closed
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType(audio.contentType()));
+        headers.set(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
+                .filename("music_" + id + "." + audio.extension(), StandardCharsets.UTF_8)
+                .build()
+                .toString());
+        headers.set(HttpHeaders.ACCEPT_RANGES, "bytes");
+        headers.setContentLength(audio.contentLength());
+        if (audio.rangeStart() != null) {
+            headers.set(HttpHeaders.CONTENT_RANGE,
+                    "bytes " + audio.rangeStart() + "-" + audio.rangeEnd() + "/" + audio.totalSize());
+            return new ResponseEntity<>(new StreamingAudioResource(audio), headers, HttpStatus.PARTIAL_CONTENT);
+        }
+        return new ResponseEntity<>(new StreamingAudioResource(audio), headers, HttpStatus.OK);
+    }
+
+    @Operation(summary = "获取生成歌词文本")
+    @GetMapping("/history/{id}/lyrics")
+    public R<String> lyrics(@PathVariable Long id) {
+        requireMusicPermission();
+        return R.ok(musicGenerationService.getLyrics(id, LoginUtils.getUserId(), isAdmin()));
+    }
+
+    @Operation(summary = "重命名生成记录")
+    @PutMapping("/history/{id}/name")
+    public R<String> rename(@PathVariable Long id, @RequestBody MusicRenameRequest request) {
+        requireMusicPermission();
+        return R.ok(musicGenerationService.rename(id, LoginUtils.getUserId(), isAdmin(),
+                request == null ? null : request.getName()));
+    }
+
+    @Operation(summary = "删除生成记录")
+    @DeleteMapping("/history/{id}")
+    public R<Void> delete(@PathVariable Long id) {
+        requireMusicPermission();
+        musicGenerationService.delete(id, LoginUtils.getUserId(), isAdmin());
+        return R.ok();
+    }
+
+    private void requireMusicPermission() {
+        if (!LoginUtils.hasPermission("ai:music")) {
+            throw new BizException("没有音乐生成操作权限");
+        }
+    }
+
+    private boolean isAdmin() {
+        return "admin".equals(LoginUtils.getLoginUser().getRoleCode());
+    }
+
+    /** 流式音频 Resource：报告确定的 Content-Length，供浏览器渐进播放与 Range 续传使用。 */
+    private record StreamingAudioResource(MusicGenerationService.AudioStream audio) implements Resource {
+
+        @Override
+        public InputStream getInputStream() throws IOException {
+            return audio.stream();
+        }
+
+        @Override
+        public long contentLength() {
+            return audio.contentLength();
+        }
+
+        @Override
+        public long lastModified() {
+            return 0L;
+        }
+
+        @Override
+        public boolean exists() {
+            return true;
+        }
+
+        @Override
+        public boolean isReadable() {
+            return true;
+        }
+
+        @Override
+        public boolean isOpen() {
+            return false;
+        }
+
+        @Override
+        public URL getURL() throws IOException {
+            throw new FileNotFoundException("流式资源没有 URL");
+        }
+
+        @Override
+        public URI getURI() throws IOException {
+            throw new FileNotFoundException("流式资源没有 URI");
+        }
+
+        @Override
+        public File getFile() throws IOException {
+            throw new FileNotFoundException("流式资源没有文件");
+        }
+
+        @Override
+        public Resource createRelative(String relativePath) {
+            throw new UnsupportedOperationException("流式资源不支持 createRelative");
+        }
+
+        @Override
+        public String getFilename() {
+            return null;
+        }
+
+        @Override
+        public String getDescription() {
+            return "streaming audio resource";
+        }
+    }
+}

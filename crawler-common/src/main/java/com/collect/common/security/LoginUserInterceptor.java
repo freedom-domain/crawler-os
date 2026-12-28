@@ -42,9 +42,8 @@ public class LoginUserInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull Object handler) {
-        String auth = request.getHeader("Authorization");
-        if (auth != null && auth.startsWith("Bearer ")) {
-            String token = auth.substring(7);
+        String token = resolveToken(request);
+        if (token != null && !token.isBlank()) {
             try {
                 LoginUser user = jwtUtils.parseToken(token);
                 LoginUtils.setLoginUser(user);
@@ -69,6 +68,23 @@ public class LoginUserInterceptor implements HandlerInterceptor {
             }
         }
         return true;
+    }
+
+    /**
+     * 解析请求令牌：优先 Authorization 头；媒体流等无法自定义请求头的场景（如 <audio src>）
+     * 回退到 ?token= 查询参数。查询参数方式能否真正放行由网关侧按路径白名单控制。
+     * 仅 GET 请求回退查询参数：getParameter 会触发容器对 form/multipart 请求体的解析，
+     * 避免影响上传等 POST 接口。
+     */
+    private static String resolveToken(HttpServletRequest request) {
+        String auth = request.getHeader("Authorization");
+        if (auth != null && auth.startsWith("Bearer ")) {
+            return auth.substring(7);
+        }
+        if ("GET".equalsIgnoreCase(request.getMethod())) {
+            return request.getParameter("token");
+        }
+        return null;
     }
 
     /** 延长当前 token 会话 key 的 TTL（key 已不存在则不重建，避免复活已失效的会话） */

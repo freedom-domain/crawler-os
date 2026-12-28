@@ -316,6 +316,34 @@ CREATE TABLE IF NOT EXISTS ai_tts_generation (
     KEY idx_ai_tts_generation_user (user_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS ai_music_generation (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    user_id BIGINT NOT NULL COMMENT '生成用户',
+    name VARCHAR(128) NOT NULL DEFAULT '' COMMENT '记录名称（可重命名）',
+    model_name VARCHAR(128) NOT NULL DEFAULT '' COMMENT '生成时模型名称（快照）',
+    prompt MEDIUMTEXT NOT NULL COMMENT '音乐风格描述',
+    lyrics MEDIUMTEXT NOT NULL COMMENT '歌词（空字符串表示纯音乐）',
+    duration_sec INT NOT NULL DEFAULT 30 COMMENT '请求时长（秒）',
+    seed INT NOT NULL DEFAULT 42 COMMENT '随机种子',
+    num_inference_steps INT NOT NULL DEFAULT 15 COMMENT '推理步数',
+    sampler_mode VARCHAR(32) NOT NULL DEFAULT 'ab3' COMMENT '采样器模式',
+    loop_depth INT NOT NULL DEFAULT 2 COMMENT '循环深度',
+    language VARCHAR(16) NOT NULL DEFAULT 'auto' COMMENT '歌词语言',
+    status VARCHAR(16) NOT NULL DEFAULT 'COMPLETED' COMMENT '生成状态: GENERATING=生成中, COMPLETED=已完成',
+    audio_bucket VARCHAR(128) NULL COMMENT '音频对象存储桶（生成中为 NULL）',
+    audio_object VARCHAR(512) NULL COMMENT '音频对象键（生成中为 NULL）',
+    lyrics_object VARCHAR(512) NULL COMMENT '歌词文本对象键（与音频同 UUID 的 .txt，无歌词时为 NULL）',
+    audio_format VARCHAR(16) NOT NULL DEFAULT 'wav' COMMENT '音频格式',
+    audio_size BIGINT NOT NULL DEFAULT 0 COMMENT '音频字节数',
+    sample_rate INT NULL COMMENT '服务返回的采样率（Hz）',
+    channels INT NULL COMMENT '服务返回的声道数',
+    elapsed_ms BIGINT NOT NULL DEFAULT 0 COMMENT '生成耗时（毫秒）',
+    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_ai_music_generation_user (user_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS ai_model_provider (
     id BIGINT NOT NULL AUTO_INCREMENT,
     name VARCHAR(128) NOT NULL,
@@ -924,14 +952,15 @@ INSERT INTO sys_permission (id, name, code, parent_id, type, path, icon, sort) V
 (32, '知识库文档管理', 'ai:knowledge-documents', 12, 1, '/ai-knowledge-documents', 'Document', 9),
 (27, 'AI 助手', 'ai:chat', 0, 1, '/ai-chat', 'ChatDotRound', 9),
 (31, 'AI 助手管理', 'ai:assistant', 0, 1, '/ai-assistants', 'Service', 10),
-(34, '语音合成', 'ai:tts', 0, 1, '/ai-tts', 'Microphone', 11);
+(34, '语音合成', 'ai:tts', 0, 1, '/ai-tts', 'Microphone', 11),
+(35, '音乐生成', 'ai:music', 0, 1, '/ai-music', 'Headset', 12);
 
 -- 角色权限绑定（管理员拥有全部权限）
 INSERT INTO sys_role_permission (role_id, permission_id) VALUES
 (1, 1),(1, 2),(1, 3),(1, 4),(1, 5),
 (1, 6),(1, 7),(1, 8),(1, 9),(1, 10),(1, 11),
 (1, 12),(1, 13),(1, 14),(1, 15),(1, 16),(1, 17),(1, 18),(1, 23),(1, 24),
-(1, 25),(1, 26),(1, 27),(1, 30),(1, 31),(1, 32),(1, 33),(1, 34),
+(1, 25),(1, 26),(1, 27),(1, 30),(1, 31),(1, 32),(1, 33),(1, 34),(1, 35),
 (2, 18),(2, 23),(2, 24);
 
 -- 默认管理员 (密码: admin123, MD5)

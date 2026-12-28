@@ -145,6 +145,41 @@ export const ttsHistoryPage = (params: { page: number; pageSize: number; keyword
 export const ttsHistoryAudio = (id: string) =>
   request.get(`/ai/tts/history/${id}/audio`, { responseType: 'blob' })
 export const deleteTtsHistory = (id: string) => request.delete(`/ai/tts/history/${id}`)
+// 音乐生成：生成、历史、音频与删除（生成耗时不可预知，接口不设超时限制）
+export const musicGenerate = (data: {
+  name?: string
+  prompt: string
+  lyrics?: string
+  durationSec?: number
+  seed?: number
+  steps?: number
+  samplerMode?: string
+  loopDepth?: number
+  language?: string
+}) => request.post('/ai/music/generate', data, { timeout: 0 })
+export const musicHistoryPage = (params: { page: number; pageSize: number; keyword?: string }) =>
+  request.get('/ai/music/history', { params })
+export const musicHistoryDetail = (id: string) => request.get(`/ai/music/history/${id}`)
+export const musicAssist = (data: {
+  type: 'name' | 'description' | 'lyrics'
+  name?: string
+  prompt?: string
+  lyrics?: string
+  chatModelId?: string
+}) => request.post('/ai/music/assist', data)
+export const musicAssistAll = (data: {
+  name?: string
+  prompt?: string
+  lyrics?: string
+  chatModelId?: string
+}) => request.post('/ai/music/assist-all', data)
+export const musicHistoryAudio = (id: string) =>
+  request.get(`/ai/music/history/${id}/audio`, { responseType: 'blob', timeout: 0 })
+export const musicHistoryLyrics = (id: string) =>
+  request.get(`/ai/music/history/${id}/lyrics`)
+export const renameMusicHistory = (id: string, name: string) =>
+  request.put(`/ai/music/history/${id}/name`, { name })
+export const deleteMusicHistory = (id: string) => request.delete(`/ai/music/history/${id}`)
 export const getAsrModels = () => request.get('/ai/rag/asr-models')
 export const getAsrModelPage = (params: AiManagementPageParams) =>
   request.get('/ai/rag/asr-models/page', { params })

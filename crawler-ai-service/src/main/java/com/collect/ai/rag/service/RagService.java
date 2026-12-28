@@ -30,6 +30,7 @@ import com.collect.ai.rag.dto.AiAssistantDtos;
 import com.collect.ai.rag.dto.KnowledgeBaseDtos;
 import com.collect.ai.rag.dto.RagDtos;
 import com.collect.ai.rag.dto.AiKnowledgeDocumentDtos;
+import com.collect.ai.rag.dto.MusicAssistAllResponse;
 import com.collect.common.exception.BizException;
 import com.collect.common.security.LoginUtils;
 import lombok.RequiredArgsConstructor;
@@ -1987,6 +1988,230 @@ public class RagService {
                     assistant == null ? null : assistant.getId(), safeLogValue(rag.getChatModel(), 128), e);
             throw new IllegalStateException("生成默认问题失败，请稍后重试", e);
         }
+    }
+
+    /**
+     * AI 辅助生成音乐文本（歌词 / 风格描述 / 名称）：复用 RAG 聊天模型配置，
+     * 结合表单已有上下文（名称/描述/歌词）生成目标字段内容，供音乐生成表单使用。
+     */
+    public String generateMusicAssistText(String type, String name, String prompt, String lyrics, Long chatModelId) {
+        String task = type == null ? "" : type.trim().toLowerCase();
+        String systemPrompt;
+        String taskHint;
+        int maxTokens;
+        switch (task) {
+            case "lyrics" -> {
+                systemPrompt = "你是一位专业的中文歌词创作助手。请根据用户提供的音乐风格描述和歌曲名称创作歌词。"
+                        + "要求：用 [前奏]、[主歌]、[副歌]、[Bridge]、[尾奏] 等段落标记组织结构；"
+                        + "歌词贴合风格描述的情绪与意境，语言优美、有画面感；"
+                        + "只输出歌词正文，不要输出任何解释、标题或 Markdown 标记。";
+                taskHint = "请据此创作一首完整的歌词。";
+                maxTokens = 1500;
+            }
+            case "description" -> {
+                systemPrompt = "你是一位音乐风格描述专家，为 AI 音乐生成模型撰写详细的音乐风格提示词。"
+                        + "要求：涵盖曲风/流派、情绪氛围、主要乐器、节奏速度、人声类型等要素；"
+                        + "描述具体、专业、富有画面感，风格术语可中英混合；"
+                        + "只输出风格描述文本，不要输出解释或 Markdown 标记。";
+                taskHint = "请据此生成一段用于 AI 音乐生成的风格描述。";
+                maxTokens = 600;
+            }
+            case "name" -> {
+                systemPrompt = "你是一位歌曲命名助手。请根据用户提供的音乐风格描述和歌词，"
+                        + "为歌曲起一个简洁、贴切、有意境的中文名称（不超过 20 字）。"
+                        + "只输出名称本身，不要引号、书名号或任何解释。";
+                taskHint = "请为这首歌起一个名称。";
+                maxTokens = 200;
+            }
+            default -> throw new BizException("不支持的生成类型: " + type);
+        }
+
+        StringBuilder user = new StringBuilder();
+        if (assistHasText(prompt)) user.append("音乐风格描述：").append(prompt.trim()).append('\n');
+        if (assistHasText(name)) user.append("歌曲名称：").append(name.trim()).append('\n');
+        if (assistHasText(lyrics)) user.append("歌词：\n").append(lyrics.trim()).append('\n');
+        if (user.isEmpty()) user.append("（用户未提供更多信息，请自由创作）\n");
+        user.append(taskHint);
+
+        try {
+            RagProperties.Rag rag = assistRagConfig(chatModelId);
+            ObjectNode body = objectMapper.createObjectNode();
+            body.put("model", rag.getChatModel());
+            ArrayNode messages = body.putArray("messages");
+            messages.addObject().put("role", "system").put("content", systemPrompt);
+            messages.addObject().put("role", "user").put("content", user.toString());
+            boolean ollama = "ollama".equalsIgnoreCase(rag.getChatProvider());
+            if (ollama) {
+                body.put("stream", false);
+                body.putObject("options").put("num_ctx", rag.getContextLength())
+                        .put("num_predict", maxTokens).put("temperature", 0.9);
+            } else {
+                body.put("temperature", 0.9);
+                body.put("max_tokens", maxTokens);
+            }
+
+            String path = ollama ? "/api/chat" : "/chat/completions";
+            HttpResponse<String> response = openAiRequest(path, body, rag);
+            if (response.statusCode() >= 300) {
+                throw new IllegalStateException("聊天模型返回错误状态: " + response.statusCode());
+            }
+            JsonNode root = objectMapper.readTree(response.body());
+            JsonNode contentNode = ollama
+                    ? root.path("message").path("content")
+                    : root.path("choices").path(0).path("message").path("content");
+            String content = readChatContent(contentNode);
+            if (!assistHasText(content)) {
+                JsonNode reasoningNode = root.path("choices").path(0).path("message").path("reasoning_content");
+                if (reasoningNode.isTextual()) {
+                    content = reasoningNode.asText();
+                }
+            }
+            return cleanAssistContent(content);
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("AI 辅助生成音乐文本失败: type={}, model={}", task,
+                    safeLogValue(properties.getRag().getChatModel(), 128), e);
+            throw new BizException("AI 生成失败，请稍后重试");
+        }
+    }
+
+    /**
+     * AI 一键生成：根据用户输入的音乐风格描述，单次调用聊天模型同时产出
+     * 歌曲名称、风格描述与歌词（保证三者风格一致），供音乐生成表单一次性填充。
+     */
+    public MusicAssistAllResponse generateMusicAssistAll(String name, String prompt, String lyrics, Long chatModelId) {
+        if (!assistHasText(prompt)) {
+            throw new BizException("请先输入音乐风格描述");
+        }
+        String systemPrompt = "你是一位音乐创作助手。根据用户提供的音乐风格描述，一次性创作一首完整的歌曲。"
+                + "输出一个合法 JSON 对象，且仅输出该 JSON（不要 Markdown 代码围栏、不要任何解释），包含三个字段："
+                + "name=简洁贴切的中文歌曲名称（不超过20字）；"
+                + "description=详细的音乐风格描述（涵盖曲风/流派、情绪氛围、主要乐器、节奏速度、人声类型，"
+                + "用于 AI 音乐生成，风格术语可中英混合）；"
+                + "lyrics=完整歌词（用 [前奏]、[主歌]、[副歌]、[Bridge]、[尾奏] 等段落标记，贴合风格意境；"
+                + "若为纯音乐则返回空字符串）。";
+
+        StringBuilder user = new StringBuilder();
+        user.append("音乐风格描述：").append(prompt.trim()).append('\n');
+        if (assistHasText(name)) user.append("歌曲名称参考：").append(name.trim()).append('\n');
+        if (assistHasText(lyrics)) user.append("歌词参考：\n").append(lyrics.trim()).append('\n');
+        user.append("请据此创作这首歌的名称、风格描述与歌词。");
+
+        try {
+            RagProperties.Rag rag = assistRagConfig(chatModelId);
+            ObjectNode body = objectMapper.createObjectNode();
+            body.put("model", rag.getChatModel());
+            ArrayNode messages = body.putArray("messages");
+            messages.addObject().put("role", "system").put("content", systemPrompt);
+            messages.addObject().put("role", "user").put("content", user.toString());
+            boolean ollama = "ollama".equalsIgnoreCase(rag.getChatProvider());
+            if (ollama) {
+                body.put("stream", false);
+                body.putObject("options").put("num_ctx", rag.getContextLength())
+                        .put("num_predict", 4000).put("temperature", 0.9);
+            } else {
+                body.put("temperature", 0.9);
+                body.put("max_tokens", 4000);
+            }
+
+            String path = ollama ? "/api/chat" : "/chat/completions";
+            HttpResponse<String> response = openAiRequest(path, body, rag);
+            if (response.statusCode() >= 300) {
+                throw new IllegalStateException("聊天模型返回错误状态: " + response.statusCode());
+            }
+            JsonNode root = objectMapper.readTree(response.body());
+            JsonNode contentNode = ollama
+                    ? root.path("message").path("content")
+                    : root.path("choices").path(0).path("message").path("content");
+            String content = readChatContent(contentNode);
+            if (!assistHasText(content)) {
+                JsonNode reasoningNode = root.path("choices").path(0).path("message").path("reasoning_content");
+                if (reasoningNode.isTextual()) {
+                    content = reasoningNode.asText();
+                }
+            }
+            return parseMusicAssistAll(content);
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("AI 一键生成音乐文本失败: model={}",
+                    safeLogValue(properties.getRag().getChatModel(), 128), e);
+            throw new BizException("AI 生成失败，请稍后重试");
+        }
+    }
+
+    /** 解析一键生成返回的 JSON（容忍 Markdown 围栏与前后多余文本），映射为名称/描述/歌词。 */
+    private MusicAssistAllResponse parseMusicAssistAll(String content) {
+        String json = cleanAssistContent(content);
+        int start = json.indexOf('{');
+        int end = json.lastIndexOf('}');
+        if (start >= 0 && end > start) {
+            json = json.substring(start, end + 1);
+        }
+        MusicAssistAllResponse result = new MusicAssistAllResponse();
+        try {
+            JsonNode node = objectMapper.readTree(json);
+            result.setName(assistJsonText(node, "name"));
+            result.setDescription(assistJsonText(node, "description", "style_description", "prompt"));
+            result.setLyrics(assistJsonText(node, "lyrics"));
+        } catch (Exception e) {
+            log.warn("解析 AI 一键生成 JSON 失败: {}", safeLogValue(json, 200), e);
+            throw new BizException("AI 返回格式异常，请重试");
+        }
+        if (!assistHasText(result.getName()) && !assistHasText(result.getDescription())
+                && !assistHasText(result.getLyrics())) {
+            throw new BizException("AI 未生成有效内容，请重试");
+        }
+        return result;
+    }
+
+    /** 从 JSON 节点取文本字段：兼容常见别名；缺失或空白返回 null。 */
+    private String assistJsonText(JsonNode node, String... fields) {
+        for (String field : fields) {
+            JsonNode value = node.path(field);
+            if (value.isTextual() && !value.asText().isBlank()) {
+                return value.asText().trim();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 解析音乐辅助生成使用的聊天模型配置：指定 chatModelId 时用该模型，
+     * 否则优先数据库默认聊天模型（与聊天功能一致），无默认模型时回退 yml。
+     */
+    private RagProperties.Rag assistRagConfig(Long chatModelId) {
+        RagProperties.Rag rag = properties.getRag().copy();
+        AiRagChatModel model = null;
+        if (chatModelId != null) {
+            model = chatModelMapper.selectById(chatModelId);
+            if (model == null) throw new BizException("聊天模型不存在");
+        } else {
+            List<AiRagChatModel> defaultModels = chatModelMapper.selectList(
+                    new LambdaQueryWrapper<AiRagChatModel>().eq(AiRagChatModel::getIsDefault, true));
+            if (!defaultModels.isEmpty()) model = defaultModels.get(0);
+        }
+        if (model != null) {
+            rag.setChatProvider(model.getChatProvider());
+            rag.setChatBaseUrl(model.getChatBaseUrl());
+            rag.setApiKey(model.getApiKey());
+            rag.setChatModel(model.getChatModel());
+            rag.setContextLength(model.getContextLength() == null ? 8192 : model.getContextLength());
+        }
+        return rag;
+    }
+
+    /** 清理 AI 生成文本：去除首尾空白与可能的 Markdown 代码围栏。 */
+    private String cleanAssistContent(String content) {
+        if (content == null) return "";
+        String text = content.trim();
+        text = text.replaceAll("^```(?:\\w+)?\\s*", "").replaceAll("\\s*```$", "").trim();
+        return text;
+    }
+
+    private boolean assistHasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     private String readChatContent(JsonNode contentNode) {

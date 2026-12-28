@@ -59,6 +59,7 @@ const router = createRouter({
         { path: 'ai-assistants', name: 'AiAssistants', component: () => import('@/views/AiAssistants.vue') },
         { path: 'ai-assistant-roles', name: 'AiAssistantRoles', component: () => import('@/views/AiAssistantRoles.vue') },
         { path: 'ai-tts', name: 'AiTts', component: () => import('@/views/AiTts.vue') },
+        { path: 'ai-music', name: 'AiMusic', component: () => import('@/views/AiMusic.vue') },
         { path: 'ai-chat', name: 'AiChat', component: () => import('@/views/AiChat.vue') },
         { path: 'ai-chat/:assistantId', name: 'AiChatAssistant', component: () => import('@/views/AiChat.vue') },
         { path: 'cf-ip-management', name: 'CfIpManagement', component: () => import('@/views/CfIpManagement.vue') },

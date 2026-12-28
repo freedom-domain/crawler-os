@@ -46,6 +46,13 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             "/actuator"
     );
 
+    /**
+     * 媒体流路径：<audio> 等媒体元素无法携带 Authorization 头，允许通过 ?token= 传递令牌。
+     * 仅限这些路径，避免令牌出现在其它请求的 URL 与访问日志中。
+     */
+    private static final java.util.regex.Pattern MEDIA_STREAM_PATH =
+            java.util.regex.Pattern.compile("^/api/ai/music/history/\\d+/audio$");
+
     private byte[] toBytes(String s) {
         byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
         if (bytes.length < 32) {
@@ -69,10 +76,15 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
         }
 
         String auth = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
-        if (auth == null || !auth.startsWith("Bearer ")) {
+        String token = null;
+        if (auth != null && auth.startsWith("Bearer ")) {
+            token = auth.substring(7);
+        } else if (MEDIA_STREAM_PATH.matcher(path).matches()) {
+            token = request.getQueryParams().getFirst("token");
+        }
+        if (token == null || token.isBlank()) {
             return unauthorized(exchange, "缺少认证信息");
         }
-        String token = auth.substring(7);
         try {
             Claims claims = Jwts.parser()
                     .verifyWith(Keys.hmacShaKeyFor(toBytes(secret)))

@@ -49,6 +49,7 @@ minio:
   secretKey: ${MINIO_SECRET:minio_DhYfdD}
   bucket: ${MINIO_BUCKET:crawler-knowledge}
   tts-bucket: ${MINIO_TTS_BUCKET:crawler-tts}
+  music-bucket: ${MINIO_MUSIC_BUCKET:crawler-music}
 
 app:
   ai:
@@ -60,6 +61,11 @@ app:
       incremental-sync:
         enabled: ${RAG_INCREMENTAL_SYNC_ENABLED:true}
         interval-ms: ${RAG_INCREMENTAL_SYNC_INTERVAL_MS:300000}
+    # 音乐生成（ACE music）：/v1/tasks/run 服务地址、模型名称、API Key（生成接口不设超时）
+    music:
+      base-url: ${ACE_MUSIC_BASE_URL:http://192.168.31.2:8989}
+      model: ${ACE_MUSIC_MODEL:ace_music}
+      api-key: ${ACE_MUSIC_API_KEY:}
     # 检索决策层：Query 意图识别 → 召回策略选择（混合检索/语义改写/精确召回）→ 动态 TopK → 相关性门控
     retrieval:
       # enabled=false 时退回固定混合召回（向量 + 关键词 + 语义改写，召回池不随意图放大）
