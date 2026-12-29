@@ -348,6 +348,18 @@
           <el-col :span="12">
             <el-form-item label="时长（秒）">
               <el-input-number v-model="durationSec" :min="1" :max="600" style="width: 100%" />
+              <div class="ai-assist-row ai-assist-row--compact">
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  :icon="MagicStick"
+                  :loading="assistLoading === 'duration'"
+                  @click="assistDuration"
+                >
+                  AI 推荐时长
+                </el-button>
+              </div>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -414,6 +426,7 @@ import {
   getChatModels,
   musicAssist,
   musicAssistAll,
+  musicAssistDuration,
   musicGenerate,
   musicHistoryAudio,
   musicHistoryDetail,
@@ -627,7 +640,7 @@ const regenerate = (record: any) => {
   ElMessage.info(`已回填参数并重新随机种子：${newSeed}（原种子 ${originalSeed}），可调整后点击「开始生成」`)
 }
 
-const assistLoading = ref<'name' | 'description' | 'lyrics' | null>(null)
+const assistLoading = ref<'name' | 'description' | 'lyrics' | 'duration' | null>(null)
 
 /** AI 辅助生成：复用项目聊天模型，结合当前表单上下文（名称/描述/歌词）生成目标字段 */
 const assist = async (type: 'name' | 'description' | 'lyrics') => {
@@ -650,6 +663,31 @@ const assist = async (type: 'name' | 'description' | 'lyrics') => {
     else if (type === 'description') prompt.value = content
     else lyrics.value = content
     ElMessage.success('AI 生成完成')
+  } catch {
+    // 请求拦截器已提示错误
+  } finally {
+    assistLoading.value = null
+  }
+}
+
+/** AI 单独推荐时长：独立接口按当前上下文（风格描述/名称/歌词）推荐秒数，钳制到表单允许范围后回填 */
+const assistDuration = async () => {
+  if (assistLoading.value) return
+  assistLoading.value = 'duration'
+  try {
+    const res: any = await musicAssistDuration({
+      name: name.value.trim() || undefined,
+      prompt: prompt.value.trim() || undefined,
+      lyrics: lyrics.value || undefined,
+      chatModelId: selectedChatModelId.value || undefined
+    })
+    const seconds = Number(res?.data)
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      ElMessage.warning('AI 未返回有效时长，请重试')
+      return
+    }
+    durationSec.value = Math.min(Math.max(Math.round(seconds), 1), 600)
+    ElMessage.success(`AI 推荐时长：${durationSec.value} 秒`)
   } catch {
     // 请求拦截器已提示错误
   } finally {
@@ -1086,6 +1124,11 @@ onUnmounted(() => {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 18px;
+}
+
+/* 时长字段 AI 推荐按钮：input-number 无字数统计占位，收窄行距 */
+.ai-assist-row--compact {
+  margin-top: 6px;
 }
 
 /* AI 一键生成弹窗：左侧输入（固定宽）、右侧结果并列展示 */

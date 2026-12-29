@@ -174,6 +174,13 @@ export const musicAssistAll = (data: {
   lyrics?: string
   chatModelId?: string
 }) => request.post('/ai/music/assist-all', data)
+/** AI 单独推荐歌曲时长：按名称/风格描述/歌词上下文推荐秒数（后端钳制 1-600） */
+export const musicAssistDuration = (data: {
+  name?: string
+  prompt?: string
+  lyrics?: string
+  chatModelId?: string
+}) => request.post('/ai/music/assist-duration', data)
 export const musicHistoryAudio = (id: string) =>
   request.get(`/ai/music/history/${id}/audio`, { responseType: 'blob', timeout: 0 })
 export const musicHistoryLyrics = (id: string) =>

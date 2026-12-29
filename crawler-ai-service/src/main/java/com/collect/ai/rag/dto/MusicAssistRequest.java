@@ -2,7 +2,7 @@ package com.collect.ai.rag.dto;
 
 import lombok.Data;
 
-/** AI 辅助生成请求：为音乐生成表单生成歌词 / 风格描述 / 名称。 */
+/** AI 辅助生成请求：为音乐生成表单生成歌词 / 风格描述 / 名称；/assist-duration 复用本请求（仅使用 name/prompt/lyrics/chatModelId 上下文，type/style 不用）。 */
 @Data
 public class MusicAssistRequest {
     /** 生成类型：lyrics=歌词，description=音乐风格描述，name=歌曲名称 */

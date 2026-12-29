@@ -2076,6 +2076,76 @@ public class RagService {
     }
 
     /**
+     * AI 单独推荐时长：根据风格描述/歌词/名称等上下文推荐合适的歌曲时长（秒）。
+     * 模型只输出整数；提取首个整数后钳制到生成表单允许范围 [1, 600]。
+     */
+    public Integer generateMusicDurationRecommend(String name, String prompt, String lyrics, Long chatModelId) {
+        String systemPrompt = "你是一位音乐制作顾问，为 AI 音乐生成推荐合适的歌曲时长。"
+                + "根据歌词篇幅与风格节奏判断：歌词篇幅长、叙事完整或铺陈较多的歌曲时长适当延长，"
+                + "短小精悍或循环性强的歌曲适当缩短；常规歌曲建议在 60-300 秒之间。"
+                + "只输出一个整数（秒），不要输出单位、解释或 Markdown 标记。";
+
+        StringBuilder user = new StringBuilder();
+        if (assistHasText(prompt)) user.append("音乐风格描述：").append(prompt.trim()).append('\n');
+        if (assistHasText(name)) user.append("歌曲名称：").append(name.trim()).append('\n');
+        if (assistHasText(lyrics)) user.append("歌词：\n").append(lyrics.trim()).append('\n');
+        if (user.isEmpty()) user.append("（用户未提供更多信息，请给出常规歌曲时长）\n");
+        user.append("请推荐这首歌的时长（秒，整数）。");
+
+        try {
+            RagProperties.Rag rag = assistRagConfig(chatModelId);
+            ObjectNode body = objectMapper.createObjectNode();
+            body.put("model", rag.getChatModel());
+            ArrayNode messages = body.putArray("messages");
+            messages.addObject().put("role", "system").put("content", systemPrompt);
+            messages.addObject().put("role", "user").put("content", user.toString());
+            boolean ollama = "ollama".equalsIgnoreCase(rag.getChatProvider());
+            if (ollama) {
+                body.put("stream", false);
+                body.putObject("options").put("num_ctx", rag.getContextLength())
+                        .put("num_predict", 1000).put("temperature", 0.7);
+            } else {
+                // 数值型输出用较低温度，减少多余文字；预算放宽到 1000：
+                // 推理模型思考先耗 token，预算过小会思考耗满导致 content 为空（同 assist 历史问题）
+                body.put("temperature", 0.7);
+                body.put("max_tokens", 1000);
+            }
+
+            String path = ollama ? "/api/chat" : "/chat/completions";
+            HttpResponse<String> response = openAiRequest(path, body, rag);
+            if (response.statusCode() >= 300) {
+                throw new IllegalStateException("聊天模型返回错误状态: " + response.statusCode());
+            }
+            JsonNode root = objectMapper.readTree(response.body());
+            JsonNode contentNode = ollama
+                    ? root.path("message").path("content")
+                    : root.path("choices").path(0).path("message").path("content");
+            String content = readChatContent(contentNode);
+            if (!assistHasText(content)) {
+                // 不回退到 reasoning_content：那是模型的思考过程
+                logAssistEmptyContent("assist-duration", root, rag);
+                throw new BizException("AI 未返回内容，请重试");
+            }
+            String cleaned = cleanAssistContent(content);
+            Matcher matcher = Pattern.compile("\\d{1,4}").matcher(cleaned);
+            if (!matcher.find()) {
+                // 记录模型实际返回内容，便于定位无数字输出（如中文数字/答非所问）
+                log.warn("AI 推荐时长返回内容未找到数字: model={}, content={}",
+                        safeLogValue(rag.getChatModel(), 128), safeLogValue(cleaned, 200));
+                throw new BizException("AI 未返回有效时长，请重试");
+            }
+            int seconds = Integer.parseInt(matcher.group());
+            return Math.min(Math.max(seconds, 1), 600);
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("AI 推荐音乐时长失败: model={}",
+                    safeLogValue(properties.getRag().getChatModel(), 128), e);
+            throw new BizException("AI 推荐时长失败，请稍后重试");
+        }
+    }
+
+    /**
      * AI 一键生成：根据用户指定的音乐风格（可附补充描述），单次调用聊天模型同时产出
      * 歌曲名称、推荐时长、风格描述与歌词（保证风格一致），供音乐生成表单一次性填充。
      */

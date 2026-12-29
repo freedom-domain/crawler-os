@@ -86,6 +86,14 @@ public class MusicController {
                 request.getChatModelId()));
     }
 
+    @Operation(summary = "AI 单独推荐歌曲时长")
+    @PostMapping("/assist-duration")
+    public R<Integer> assistDuration(@RequestBody MusicAssistRequest request) {
+        requireMusicPermission();
+        return R.ok(ragService.generateMusicDurationRecommend(
+                request.getName(), request.getPrompt(), request.getLyrics(), request.getChatModelId()));
+    }
+
     @Operation(summary = "AI 一键生成名称/风格描述/歌词")
     @PostMapping("/assist-all")
     public R<MusicAssistAllResponse> assistAll(@RequestBody MusicAssistRequest request) {
