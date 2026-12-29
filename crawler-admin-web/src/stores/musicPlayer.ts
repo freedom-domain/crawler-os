@@ -17,12 +17,20 @@ export const useMusicPlayerStore = defineStore('musicPlayer', () => {
   /** 当前曲目：变化时播放器自动加载并播放 */
   const currentTrack = ref<MusicPlayerTrack | null>(null)
 
+  /** 当前是否正在播放：MusicPlayer 同步自身播放状态；页面据此判断播放器是否空闲（无曲目或已暂停） */
+  const isPlaying = ref(false)
+
   /** 播放器组件注册的方法集合（组件未挂载时为 null） */
   let controls: MusicPlayerControls | null = null
 
   /** 注册/注销播放器方法（MusicPlayer 挂载/卸载时调用） */
   const registerControls = (instance: MusicPlayerControls | null) => {
     controls = instance
+  }
+
+  /** 同步播放器播放状态（MusicPlayer 在播放/暂停变化时调用） */
+  const setPlaying = (value: boolean) => {
+    isPlaying.value = value
   }
 
   /** 播放曲目：当前曲目则从头播放，否则切换曲目 */
@@ -54,5 +62,5 @@ export const useMusicPlayerStore = defineStore('musicPlayer', () => {
     currentTrack.value = null
   }
 
-  return { currentTrack, registerControls, play, setTrack, addToPlaylist, removeFromPlaylist, clearTrack }
+  return { currentTrack, isPlaying, setPlaying, registerControls, play, setTrack, addToPlaylist, removeFromPlaylist, clearTrack }
 })

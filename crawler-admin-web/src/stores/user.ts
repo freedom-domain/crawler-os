@@ -24,6 +24,9 @@ function decodeJwt(token: string) {
       username: decoded.username || '',
       nickname: decoded.nickname || '',
       role: decoded.role || '',
+      // JWT 同时携带 roleCode（角色编码，如 admin）：管理员判断须用它，
+      // state.role 是角色显示名（如「管理员」），与后端 roleCode 判断不对应
+      roleCode: decoded.roleCode || '',
       permissions: Array.isArray(decoded.permissions) ? decoded.permissions : []
     }
   } catch {
@@ -42,6 +45,12 @@ export const useUserStore = defineStore('user', {
       nickname: info?.nickname || '',
       role: info?.role || '',
       permissions: info?.permissions || [] as string[]
+    }
+  },
+  getters: {
+    /** 角色编码（如 admin）：从当前 token 解析；登录接口不返回该字段，且 token 滑动换发后需保持同步，故用 getter 派生 */
+    roleCode(): string {
+      return this.token ? decodeJwt(this.token)?.roleCode || '' : ''
     }
   },
   actions: {

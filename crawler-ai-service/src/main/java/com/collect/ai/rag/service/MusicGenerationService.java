@@ -41,7 +41,10 @@ import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -65,6 +68,8 @@ public class MusicGenerationService {
     private static final int MAX_LOOP_DEPTH = 8;
     private static final int MAX_SAMPLER_MODE_LENGTH = 32;
     private static final int MAX_LANGUAGE_LENGTH = 16;
+    /** 批量删除单次上限 */
+    private static final int MAX_BATCH_DELETE_SIZE = 100;
     private static final long MAX_AUDIO_BYTES = 200L * 1024 * 1024;
     /** 音频大小上限对应的 base64 字符串长度（每 3 字节编码为 4 字符），用于放宽响应解析的字符串限制 */
     private static final int MAX_BASE64_LENGTH = (int) ((MAX_AUDIO_BYTES / 3 + 1) * 4);
@@ -363,6 +368,38 @@ public class MusicGenerationService {
         if (StringUtils.hasText(record.getLyricsObject())) {
             removeObjectQuietly(record.getAudioBucket(), record.getLyricsObject());
         }
+    }
+
+    /**
+     * 批量删除生成记录：先逐条预校验存在性与所有者/管理员权限（任一不通过则整批失败，
+     * 避免部分删除的中间状态），再逐条删除记录与 MinIO 音频/歌词对象（尽力删除）。
+     * 返回实际删除的记录数。
+     */
+    public int batchDelete(List<Long> ids, Long userId, boolean admin) {
+        if (ids == null || ids.isEmpty()) {
+            throw new BizException("请选择要删除的记录");
+        }
+        if (ids.size() > MAX_BATCH_DELETE_SIZE) {
+            throw new BizException("单次最多删除 " + MAX_BATCH_DELETE_SIZE + " 条记录");
+        }
+        List<AiMusicGeneration> records = new ArrayList<>();
+        Set<Long> seen = new LinkedHashSet<>();
+        for (Long id : ids) {
+            if (id == null || !seen.add(id)) continue;
+            AiMusicGeneration record = requireRecord(id);
+            if (!admin && !Objects.equals(record.getUserId(), userId)) {
+                throw new BizException("无权删除该生成记录");
+            }
+            records.add(record);
+        }
+        for (AiMusicGeneration record : records) {
+            generationMapper.deleteById(record.getId());
+            removeObjectQuietly(record.getAudioBucket(), record.getAudioObject());
+            if (StringUtils.hasText(record.getLyricsObject())) {
+                removeObjectQuietly(record.getAudioBucket(), record.getLyricsObject());
+            }
+        }
+        return records.size();
     }
 
     /** 重命名生成记录；仅记录所有者或管理员可操作。 */

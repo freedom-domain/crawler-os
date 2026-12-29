@@ -181,6 +181,16 @@ export const musicHistoryLyrics = (id: string) =>
 export const renameMusicHistory = (id: string, name: string) =>
   request.put(`/ai/music/history/${id}/name`, { name })
 export const deleteMusicHistory = (id: string) => request.delete(`/ai/music/history/${id}`)
+export const deleteMusicHistoryBatch = (ids: (string | number)[]) =>
+  request.delete('/ai/music/history/batch', { data: { ids } })
+// 音乐生成接口配置（ACE music 服务地址/模型/API Key，仅管理员）
+export const getMusicConfig = () => request.get('/ai/music/config')
+export const updateMusicConfig = (data: {
+  baseUrl?: string
+  model?: string
+  apiKey?: string
+  clearApiKey?: boolean
+}) => request.put('/ai/music/config', data)
 export const getAsrModels = () => request.get('/ai/rag/asr-models')
 export const getAsrModelPage = (params: AiManagementPageParams) =>
   request.get('/ai/rag/asr-models/page', { params })

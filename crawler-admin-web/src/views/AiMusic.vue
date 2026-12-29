@@ -1,17 +1,14 @@
 <template>
   <div class="ai-music-page">
-    <div class="page-header">
-      <div>
-        <h2>音乐生成</h2>
-        <p>使用 ACE music 服务根据风格描述与歌词生成音乐，可播放、下载并管理音乐列表。</p>
-      </div>
-    </div>
-
     <el-card>
       <template #header>
         <div class="card-header-row">
           <span>音乐列表</span>
-          <el-button type="primary" :icon="Headset" @click="openConfigDrawer">新建生成</el-button>
+          <div class="card-header-actions">
+            <!-- 接口配置仅管理员可见：后端 GET/PUT /ai/music/config 为管理员接口 -->
+            <el-button v-if="isAdmin" :icon="Setting" @click="musicConfigDrawerVisible = true">接口配置</el-button>
+            <el-button type="primary" :icon="Headset" @click="openConfigDrawer">新建生成</el-button>
+          </div>
         </div>
       </template>
       <div class="history-toolbar">
@@ -24,13 +21,17 @@
           @clear="search"
         />
         <div>
+          <el-button type="danger" plain :disabled="!selectedRows.length" @click="handleBatchDelete">
+            批量删除<span v-if="selectedRows.length">（{{ selectedRows.length }}）</span>
+          </el-button>
           <el-button type="primary" :icon="Search" :loading="loading" @click="search">搜索</el-button>
           <el-button :icon="Refresh" :loading="loading" @click="resetFilters">重置</el-button>
         </div>
       </div>
 
       <div class="table-scroll-wrapper">
-        <el-table :data="list" v-loading="loading" stripe resizable border>
+        <el-table :data="list" v-loading="loading" stripe resizable border @selection-change="handleSelectionChange">
+          <el-table-column type="selection" width="42" />
           <template #empty>
             <el-empty v-if="!loading" description="暂无生成记录" />
           </template>
@@ -40,24 +41,23 @@
               <el-tag v-if="row.status === 'GENERATING'" size="small" type="warning">生成中</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="createTime" label="时间" min-width="180" resizable>
+          <el-table-column prop="createTime" label="时间" width="170" resizable>
             <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
           </el-table-column>
-          <el-table-column prop="modelName" label="模型" min-width="110" show-overflow-tooltip resizable />
-          <el-table-column prop="prompt" label="风格描述" min-width="200" show-overflow-tooltip resizable />
+          <el-table-column prop="modelName" label="模型" width="140" show-overflow-tooltip resizable />
           <el-table-column prop="durationSec" label="时长" width="80" align="center" resizable>
             <template #default="{ row }">{{ row.durationSec }}s</template>
           </el-table-column>
           <el-table-column prop="elapsedMs" label="耗时" width="110" align="center">
             <template #default="{ row }">{{ row.elapsedMs ? formatElapsed(row.elapsedMs) : '—' }}</template>
           </el-table-column>
-          <el-table-column prop="seed" label="Seed" width="90" align="center" show-overflow-tooltip resizable />
-          <el-table-column prop="audioSize" label="大小" width="90" align="center" resizable>
+          <el-table-column prop="audioSize" label="大小" width="110" align="center" resizable>
             <template #default="{ row }">{{ row.status === 'GENERATING' ? '—' : formatSize(row.audioSize) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="180" fixed="right" align="center" resizable>
+          <el-table-column label="操作" width="220" fixed="right" align="center" resizable>
             <template #default="{ row }">
               <el-button link type="primary" :disabled="row.status === 'GENERATING'" @click="playRecord(row)">播放</el-button>
+              <el-button link type="primary" @click="openDetail(row)">详情</el-button>
               <el-button link type="primary" @click="regenerate(row)">再次生成</el-button>
               <el-dropdown trigger="click" popper-class="music-row-operation-menu"
                 @command="(command: string) => handleRowCommand(command, row)">
@@ -106,66 +106,126 @@
       </template>
     </el-dialog>
 
+    <!-- 曲目详情弹窗：完整参数与风格描述/歌词（列表中不再展示风格描述列，此处查看）；
+         可拖拽（按住标题栏移动）；top 调小为 6vh，弹出时靠近顶部（默认 15vh 偏远） -->
+    <el-dialog v-model="detailDialogVisible" title="曲目详情" width="720px" draggable top="6vh">
+      <template v-if="detailRecord">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="名称" :span="2">
+            {{ detailRecord.name || `曲目 #${detailRecord.id}` }}
+          </el-descriptions-item>
+          <el-descriptions-item label="状态">
+            <el-tag v-if="detailRecord.status === 'GENERATING'" size="small" type="warning">生成中</el-tag>
+            <el-tag v-else size="small" type="success">已完成</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="时间">{{ formatDateTime(detailRecord.createTime) }}</el-descriptions-item>
+          <el-descriptions-item label="模型">{{ detailRecord.modelName || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="时长">{{ detailRecord.durationSec }} 秒</el-descriptions-item>
+          <el-descriptions-item label="耗时">{{ detailRecord.elapsedMs ? formatElapsed(detailRecord.elapsedMs) : '—' }}</el-descriptions-item>
+          <el-descriptions-item label="大小">{{ detailRecord.status === 'GENERATING' ? '—' : formatSize(detailRecord.audioSize) }}</el-descriptions-item>
+          <el-descriptions-item label="音频格式">
+            {{ detailRecord.status === 'GENERATING' ? '—' : String(detailRecord.audioFormat || 'wav').toUpperCase() }}
+          </el-descriptions-item>
+          <el-descriptions-item label="采样率">{{ detailRecord.sampleRate ? `${detailRecord.sampleRate} Hz` : '—' }}</el-descriptions-item>
+          <el-descriptions-item label="声道">{{ detailRecord.channels ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="Seed">{{ detailRecord.seed }}</el-descriptions-item>
+          <el-descriptions-item label="推理步数">{{ detailRecord.steps }}</el-descriptions-item>
+          <el-descriptions-item label="采样器模式">{{ detailRecord.samplerMode || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="循环深度">{{ detailRecord.loopDepth }}</el-descriptions-item>
+          <el-descriptions-item label="语言">{{ detailRecord.language || '—' }}</el-descriptions-item>
+        </el-descriptions>
+        <div class="detail-section">
+          <div class="detail-section-title">风格描述</div>
+          <div class="detail-section-text">{{ detailRecord.prompt || '—' }}</div>
+        </div>
+        <div class="detail-section">
+          <div class="detail-section-title">歌词</div>
+          <div class="detail-section-text">{{ detailRecord.lyrics || '（纯音乐）' }}</div>
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="detailDialogVisible = false">关闭</el-button>
+        <el-button
+          v-if="detailRecord && detailRecord.status !== 'GENERATING'"
+          type="primary"
+          :icon="VideoPlay"
+          @click="playRecord(detailRecord)"
+        >
+          播放
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- draggable：Element Plus 原生弹窗拖拽——按住标题栏移动，拖动范围限制在视口内，窗口尺寸变化时自动校正位置 -->
     <el-dialog
       v-model="assistAllDialogVisible"
       title="AI 一键生成"
-      width="720px"
+      width="min(980px, 94vw)"
+      draggable
       :close-on-click-modal="false"
       append-to-body
     >
-      <el-form label-position="top">
-        <el-form-item label="音乐风格">
-          <el-select
-            v-model="assistAllStyle"
-            filterable
-            clearable
-            placeholder="选择音乐风格，或留空由下方描述决定"
-            style="width: 100%"
-          >
-            <el-option-group v-for="group in MUSIC_STYLE_GROUPS" :key="group.label" :label="group.label">
-              <el-option v-for="style in group.styles" :key="style" :label="style" :value="style" />
-            </el-option-group>
-          </el-select>
-          <div class="form-hint">AI 将围绕所选风格创作；也可不选风格，仅用描述指定</div>
-        </el-form-item>
-        <el-form-item label="音乐风格描述">
-          <el-input
-            v-model="assistAllPrompt"
-            type="textarea"
-            :rows="4"
-            maxlength="2000"
-            show-word-limit
-            placeholder="可选：补充情绪、意境、乐器、节奏等细节…"
-          />
-        </el-form-item>
-        <el-form-item label="AI 模型">
-          <el-select
-            v-model="selectedChatModelId"
-            placeholder="选择聊天模型"
-            clearable
-            filterable
-            style="width: 100%"
-          >
-            <el-option
-              v-for="model in chatModels"
-              :key="model.id"
-              :label="model.name + (model.defaultModel ? '（默认）' : '')"
-              :value="String(model.id)"
-            />
-          </el-select>
-        </el-form-item>
-      </el-form>
-
-      <div v-if="assistAllResult" class="assist-all-result">
-        <el-descriptions :column="1" border size="small">
-          <el-descriptions-item label="名称">{{ assistAllResult.name || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="风格描述">{{ assistAllResult.description || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="歌词">
-            <pre class="assist-all-lyrics">{{ assistAllResult.lyrics || '（纯音乐）' }}</pre>
-          </el-descriptions-item>
-        </el-descriptions>
+      <!-- 左右并列：左侧输入（模型/风格/描述），右侧生成结果 -->
+      <div class="assist-all-layout">
+        <div class="assist-all-form">
+          <el-form label-position="top">
+            <el-form-item label="AI 模型">
+              <el-select
+                v-model="selectedChatModelId"
+                placeholder="选择聊天模型"
+                clearable
+                filterable
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="model in chatModels"
+                  :key="model.id"
+                  :label="model.name + (model.defaultModel ? '（默认）' : '')"
+                  :value="String(model.id)"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="音乐风格">
+              <el-select
+                v-model="assistAllStyle"
+                filterable
+                clearable
+                placeholder="选择音乐风格，或留空由下方描述决定"
+                style="width: 100%"
+              >
+                <el-option-group v-for="group in MUSIC_STYLE_GROUPS" :key="group.label" :label="group.label">
+                  <el-option v-for="style in group.styles" :key="style" :label="style" :value="style" />
+                </el-option-group>
+              </el-select>
+              <div class="form-hint">AI 将围绕所选风格创作；也可不选风格，仅用描述指定</div>
+            </el-form-item>
+            <el-form-item label="音乐风格描述">
+              <el-input
+                v-model="assistAllPrompt"
+                type="textarea"
+                :rows="4"
+                maxlength="2000"
+                show-word-limit
+                placeholder="可选：补充情绪、意境、乐器、节奏等细节…"
+              />
+            </el-form-item>
+          </el-form>
+        </div>
+        <div class="assist-all-output">
+          <div v-if="assistAllResult">
+            <!-- 标签置顶：名称/风格描述/歌词 的标签显示在内容上方，与左侧表单标签风格一致 -->
+            <el-descriptions :column="1" direction="vertical" border size="small">
+              <el-descriptions-item label="名称">{{ assistAllResult.name || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="时长">{{ assistAllResult.durationSec ? `${assistAllResult.durationSec} 秒` : '—' }}</el-descriptions-item>
+              <el-descriptions-item label="风格描述">{{ assistAllResult.description || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="歌词">
+                <pre class="assist-all-lyrics">{{ assistAllResult.lyrics || '（纯音乐）' }}</pre>
+              </el-descriptions-item>
+            </el-descriptions>
+          </div>
+          <el-empty v-else :image-size="72" description="选择风格或输入描述后点击「开始生成」，结果将展示在这里" />
+        </div>
       </div>
-      <el-empty v-else :image-size="72" description="选择风格或输入描述后点击「开始生成」，结果将展示在这里" />
 
       <template #footer>
         <el-button @click="assistAllDialogVisible = false">关闭</el-button>
@@ -329,15 +389,28 @@
         </div>
       </template>
     </el-drawer>
+
+    <!-- 音乐生成接口配置抽屉：destroy-on-close 保证每次打开重新加载最新配置 -->
+    <el-drawer
+      v-model="musicConfigDrawerVisible"
+      title="音乐生成接口配置"
+      direction="rtl"
+      size="min(560px, 94vw)"
+      destroy-on-close
+      append-to-body
+    >
+      <AiMusicConfig />
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Close, CopyDocument, Delete, Download, Document, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search } from '@element-plus/icons-vue'
+import { Close, CopyDocument, Delete, Download, Document, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search, Setting, VideoPlay } from '@element-plus/icons-vue'
 import {
   deleteMusicHistory,
+  deleteMusicHistoryBatch,
   getChatModels,
   musicAssist,
   musicAssistAll,
@@ -348,7 +421,9 @@ import {
   musicHistoryPage,
   renameMusicHistory
 } from '@/api'
+import AiMusicConfig from '@/views/AiMusicConfig.vue'
 import { useMusicPlayerStore } from '@/stores/musicPlayer'
+import { useUserStore } from '@/stores/user'
 import { confirm } from '@/utils/confirm'
 import { formatDateTime } from '@/utils/dateTime'
 
@@ -384,6 +459,13 @@ const openConfigDrawer = () => {
 
 /** 全局播放器：挂载在 Layout.vue，跨页面持续播放 */
 const musicPlayerStore = useMusicPlayerStore()
+
+const userStore = useUserStore()
+/** 管理员角色编码（与后端 MusicController.requireAdmin 的 roleCode 判断一致；state.role 是显示名「管理员」，不可用于比较） */
+const isAdmin = computed(() => userStore.roleCode === 'admin')
+
+/** 音乐生成接口配置抽屉显隐：卡片右上角「接口配置」触发（仅管理员可见） */
+const musicConfigDrawerVisible = ref(false)
 
 const list = ref<any[]>([])
 const loading = ref(false)
@@ -519,6 +601,15 @@ const openLyricsPreview = (record: any) => {
   lyricsDialogVisible.value = true
 }
 
+const detailDialogVisible = ref(false)
+const detailRecord = ref<any>(null)
+
+/** 打开曲目详情弹窗：详情数据随历史列表接口返回，无需额外请求。 */
+const openDetail = (record: any) => {
+  detailRecord.value = record
+  detailDialogVisible.value = true
+}
+
 /** 再次生成：用该记录的参数回填表单并重新随机种子（同种子会生成完全相同的音频）；打开生成配置抽屉，不自动提交，由用户调整后点击「开始生成」。 */
 const regenerate = (record: any) => {
   const originalSeed = record.seed
@@ -582,7 +673,13 @@ const MUSIC_STYLE_GROUPS: Array<{ label: string; styles: string[] }> = [
 ]
 const assistAllStyle = ref('')
 const assistAllPrompt = ref('')
-const assistAllResult = ref<{ name?: string; description?: string; lyrics?: string } | null>(null)
+const assistAllResult = ref<{
+  name?: string
+  description?: string
+  lyrics?: string
+  /** AI 推荐的歌曲时长（秒），应用到表单时回填时长输入框 */
+  durationSec?: number
+} | null>(null)
 
 /** 打开一键生成弹窗：重置内部内容（清空风格、描述输入与上次生成结果），AI 模型沿用当前选择 */
 const openAssistAll = () => {
@@ -623,24 +720,26 @@ const runAssistAll = async () => {
   }
 }
 
-/** 将弹窗生成结果应用到表单名称/描述/歌词 */
+/** 将弹窗生成结果应用到表单名称/时长/描述/歌词 */
 const applyAssistAll = () => {
   const data = assistAllResult.value
   if (!data) return
   if (data.description) prompt.value = data.description
   if (data.name) name.value = data.name
   if (data.lyrics) lyrics.value = data.lyrics
+  // 时长仅在 AI 返回合法值时覆盖（后端已钳制到表单允许的 1-600 秒范围）
+  if (data.durationSec && data.durationSec > 0) durationSec.value = data.durationSec
   assistAllDialogVisible.value = false
   ElMessage.success('已应用到表单')
 }
 
 /**
  * 生成任务完成后交给播放器：一律先加入播放列表（播放器内去重并提示）；
- * 若播放器已有歌曲（播放或暂停中）不打断它，播放器空闲时才加载并播放新歌。
+ * 正在播放歌曲时不打断；没有正在播放（播放器空闲：无曲目或已暂停）时直接播放刚生成的歌曲。
  */
 const handleGeneratedTrack = (record: any) => {
   musicPlayerStore.addToPlaylist(record)
-  if (!musicPlayerStore.currentTrack) {
+  if (!musicPlayerStore.isPlaying) {
     musicPlayerStore.play(record)
   }
 }
@@ -750,6 +849,50 @@ const removeRecord = async (record: any) => {
   }
 }
 
+const selectedRows = ref<any[]>([])
+
+const handleSelectionChange = (rows: any[]) => {
+  selectedRows.value = rows
+}
+
+/** 批量删除：确认 → 调批量接口（后端整批预校验，任一无权/不存在则整批失败）→
+ *  清理播放器关联状态与被删任务的轮询跟踪 → 刷新列表（当前页被删空且非首页时回退一页）。 */
+const handleBatchDelete = async () => {
+  if (!selectedRows.value.length) return
+  const ok = await confirm(
+    `确定删除选中的 ${selectedRows.value.length} 条生成记录吗？对应音频与歌词文件也会删除。`,
+    { title: '批量删除', danger: true }
+  )
+  if (!ok) return
+  loading.value = true
+  try {
+    const ids = selectedRows.value.map(row => row.id)
+    const res: any = await deleteMusicHistoryBatch(ids)
+    ElMessage.success(`已删除 ${res?.data ?? ids.length} 条记录`)
+    // 播放器状态清理：当前曲目被删则清空播放器，播放列表中一并移除
+    for (const row of selectedRows.value) {
+      if (musicPlayerStore.currentTrack?.id === row.id) {
+        musicPlayerStore.clearTrack()
+      }
+      musicPlayerStore.removeFromPlaylist(row.id)
+    }
+    // 被删记录若仍在生成跟踪中，结束其轮询，避免「生成任务已结束」误报
+    for (const id of ids) {
+      pendingRecordIds.delete(String(id))
+    }
+    if (!pendingRecordIds.size) stopPolling()
+    selectedRows.value = []
+    if (list.value.length <= ids.length && page.value > 1) {
+      page.value -= 1
+    }
+    await loadData()
+  } catch {
+    // 请求拦截器已提示错误
+  } finally {
+    loading.value = false
+  }
+}
+
 /** 历史行「更多」下拉菜单命令分发。 */
 const handleRowCommand = (command: string, record: any) => {
   if (command === 'download') {
@@ -832,9 +975,6 @@ onUnmounted(() => {
 
 <style scoped>
 .ai-music-page { margin: 16px; }
-.page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.page-header h2 { margin: 0 0 6px; color: var(--ink-900); }
-.page-header p { margin: 0; color: var(--ink-500); }
 
 .form-hint {
   color: var(--el-text-color-secondary);
@@ -891,6 +1031,31 @@ onUnmounted(() => {
   word-break: break-all;
 }
 
+/* 曲目详情弹窗：风格描述/歌词区块（内容过长时区块内滚动） */
+.detail-section {
+  margin-top: 14px;
+}
+
+.detail-section-title {
+  margin-bottom: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.detail-section-text {
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 /* textarea 字数统计移到输入框下方（Element Plus is-outside 样式），
    避免默认定位在右下角、带不透明背景挡住文字 */
 :deep(.el-textarea .el-input__count) {
@@ -908,6 +1073,13 @@ onUnmounted(() => {
   align-items: center;
 }
 
+/* 卡片标题行右侧按钮组：接口配置（仅管理员）+ 新建生成 */
+.card-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* AI 生成按钮行：右对齐；textarea 场景留出字数统计的高度，避免重叠 */
 .ai-assist-row {
   display: flex;
@@ -916,10 +1088,23 @@ onUnmounted(() => {
   margin-top: 18px;
 }
 
-/* AI 一键生成弹窗：结果展示 */
-.assist-all-result {
-  margin-top: 4px;
+/* AI 一键生成弹窗：左侧输入（固定宽）、右侧结果并列展示 */
+.assist-all-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
 }
+
+.assist-all-form {
+  flex: 0 0 320px;
+  min-width: 0;
+}
+
+.assist-all-output {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .assist-all-lyrics {
   margin: 0;
   max-height: 260px;

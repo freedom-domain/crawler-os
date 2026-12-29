@@ -3,10 +3,14 @@ package com.collect.ai.rag.controller;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.collect.ai.rag.dto.MusicAssistAllResponse;
 import com.collect.ai.rag.dto.MusicAssistRequest;
+import com.collect.ai.rag.dto.MusicBatchDeleteRequest;
+import com.collect.ai.rag.dto.MusicConfigRequest;
+import com.collect.ai.rag.dto.MusicConfigResponse;
 import com.collect.ai.rag.dto.MusicGenerateRequest;
 import com.collect.ai.rag.dto.MusicGenerationResponse;
 import com.collect.ai.rag.dto.MusicRenameRequest;
 import com.collect.ai.rag.service.MusicGenerationService;
+import com.collect.ai.rag.service.MusicConfigService;
 import com.collect.ai.rag.service.RagService;
 import com.collect.common.exception.BizException;
 import com.collect.common.result.R;
@@ -46,6 +50,7 @@ import java.nio.charset.StandardCharsets;
 public class MusicController {
 
     private final MusicGenerationService musicGenerationService;
+    private final MusicConfigService musicConfigService;
     private final RagService ragService;
 
     @Operation(summary = "提交音乐生成")
@@ -137,9 +142,37 @@ public class MusicController {
         return R.ok();
     }
 
+    @Operation(summary = "批量删除生成记录")
+    @DeleteMapping("/history/batch")
+    public R<Integer> deleteBatch(@RequestBody MusicBatchDeleteRequest request) {
+        requireMusicPermission();
+        return R.ok(musicGenerationService.batchDelete(
+                request == null ? null : request.getIds(), LoginUtils.getUserId(), isAdmin()));
+    }
+
+    @Operation(summary = "读取音乐生成接口配置")
+    @GetMapping("/config")
+    public R<MusicConfigResponse> getConfig() {
+        requireAdmin();
+        return R.ok(musicConfigService.getConfig());
+    }
+
+    @Operation(summary = "更新音乐生成接口配置")
+    @PutMapping("/config")
+    public R<MusicConfigResponse> updateConfig(@RequestBody MusicConfigRequest request) {
+        requireAdmin();
+        return R.ok(musicConfigService.update(request));
+    }
+
     private void requireMusicPermission() {
         if (!LoginUtils.hasPermission("ai:music")) {
             throw new BizException("没有音乐生成操作权限");
+        }
+    }
+
+    private void requireAdmin() {
+        if (!isAdmin()) {
+            throw new BizException("仅管理员可管理音乐生成接口配置");
         }
     }
 

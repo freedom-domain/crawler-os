@@ -100,6 +100,39 @@
         :show-tooltip="false"
         @input="onVolumeChange"
       />
+      <!-- 同步歌词面板：当前行随播放进度高亮并居中滚动，点击行跳转到该行开始时间 -->
+      <el-popover
+        v-model:visible="lyricsVisible"
+        placement="top-end"
+        trigger="click"
+        :width="460"
+        popper-class="music-lyrics-popover"
+      >
+        <template #reference>
+          <el-button circle text title="同步歌词" :disabled="!track">
+            <el-icon><Document /></el-icon>
+          </el-button>
+        </template>
+        <div class="lyrics-panel">
+          <div class="lyrics-header">
+            <span class="lyrics-title">同步歌词</span>
+            <span class="lyrics-hint">{{ lyricsHint }}</span>
+          </div>
+          <div v-if="lyricsLoading" class="lyrics-state">歌词加载中…</div>
+          <div v-else-if="lyricsError" class="lyrics-state">{{ lyricsError }}</div>
+          <div v-else-if="!lyricLines.length" class="lyrics-state">该曲目没有歌词（纯音乐）</div>
+          <div v-else ref="lyricsListRef" class="lyrics-list">
+            <div
+              v-for="(line, index) in timedLyrics"
+              :key="index"
+              class="lyric-line"
+              :class="{ 'is-section': line.isSection, 'is-active': index === activeLyricIndex }"
+              :title="lyricDuration > 0 ? '点击跳转到该行' : undefined"
+              @click="seekToLyric(index)"
+            >{{ line.text }}</div>
+          </div>
+        </div>
+      </el-popover>
       <el-popover placement="top-end" trigger="click" :width="380" popper-class="music-playlist-popover">
         <template #reference>
           <el-badge :value="playlist.length" :max="99" :hidden="!playlist.length" class="player-playlist-badge">
@@ -152,12 +185,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowDown, ArrowRight, CircleClose, DArrowLeft, DArrowRight, Headset, List, Loading, RefreshRight, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, CircleClose, DArrowLeft, DArrowRight, Document, Headset, List, Loading, RefreshRight, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { musicHistoryDetail } from '@/api'
 import { useUserStore } from '@/stores/user'
 import { useMusicPlayerStore } from '@/stores/musicPlayer'
 import { formatDateTime } from '@/utils/dateTime'
+import { buildTimeline, findActiveIndex, parseLyrics } from '@/utils/lyricsSync'
 
 /** 播放器曲目信息：来自音乐生成历史记录。 */
 export interface MusicPlayerTrack {
@@ -166,6 +201,8 @@ export interface MusicPlayerTrack {
   durationSec?: number
   createTime?: string
   audioFormat?: string
+  /** 歌词文本：历史列表/详情接口随记录返回；空字符串表示纯音乐；缺省时按需请求详情接口 */
+  lyrics?: string
 }
 
 const props = defineProps<{ track: MusicPlayerTrack | null }>()
@@ -351,6 +388,11 @@ const cyclePlayMode = () => {
   }
 }
 
+// 同步播放状态到全局 store：音乐生成等页面据此判断「没有正在播放」（无曲目或已暂停）时接续播放新曲目
+watch(playing, (value) => {
+  musicPlayerStore.setPlaying(value)
+}, { immediate: true })
+
 const playerTitle = computed(() => {
   if (loading.value) return '音频加载中…'
   if (error.value) return error.value
@@ -372,6 +414,107 @@ const formatTime = (seconds: number) => {
 const buildAudioUrl = (id: string | number) => {
   const token = useUserStore().token || ''
   return `/api/ai/music/history/${id}/audio?token=${encodeURIComponent(token)}`
+}
+
+/* ---------------------------------------- 同步歌词 ---------------------------------------- */
+
+/** 歌词面板显隐（popover）；列表容器用于当前行居中滚动 */
+const lyricsVisible = ref(false)
+const lyricsListRef = ref<HTMLElement | null>(null)
+/** 当前曲目歌词文本：空字符串表示纯音乐（无歌词） */
+const lyricsText = ref('')
+const lyricsLoading = ref(false)
+const lyricsError = ref('')
+
+/** 歌词缓存：曲目 ID → 歌词文本（空字符串为纯音乐）；失败不缓存，下次打开面板重试 */
+const lyricsCache = new Map<string, string>()
+
+/** 按需拉取歌词：曲目对象未携带 lyrics 字段时（如旧版本持久化到 localStorage 的数据） */
+const fetchLyrics = async (track: MusicPlayerTrack) => {
+  const key = String(track.id)
+  const cached = lyricsCache.get(key)
+  if (cached !== undefined) {
+    lyricsText.value = cached
+    return
+  }
+  lyricsLoading.value = true
+  lyricsError.value = ''
+  try {
+    const res: any = await musicHistoryDetail(String(track.id))
+    const text = typeof res?.data?.lyrics === 'string' ? res.data.lyrics : ''
+    lyricsCache.set(key, text)
+    // 请求期间若已切曲，只写缓存不回写面板
+    if (props.track && String(props.track.id) === key) lyricsText.value = text
+  } catch {
+    // 请求拦截器已提示错误；面板内仅展示空态文案
+    if (props.track && String(props.track.id) === key) lyricsError.value = '歌词加载失败'
+  } finally {
+    if (props.track && String(props.track.id) === key) lyricsLoading.value = false
+  }
+}
+
+// 切曲时重置并加载歌词：优先用曲目自带字段，缺省时请求详情接口
+watch(() => props.track, (track) => {
+  lyricsText.value = ''
+  lyricsLoading.value = false
+  lyricsError.value = ''
+  if (!track) return
+  if (typeof track.lyrics === 'string') {
+    lyricsText.value = track.lyrics
+    lyricsCache.set(String(track.id), track.lyrics)
+    return
+  }
+  void fetchLyrics(track)
+}, { immediate: true })
+
+/** 解析后的歌词行 */
+const lyricLines = computed(() => parseLyrics(lyricsText.value))
+/** 是否含 LRC 时间戳：决定提示文案（精确同步 / 估算） */
+const hasLrcTimestamps = computed(() => lyricLines.value.some(line => line.timestamp !== null))
+/** 歌词时间轴用的总时长：优先音频实际时长，未加载时退回曲目配置时长 */
+const lyricDuration = computed(() => duration.value || Number(props.track?.durationSec) || 0)
+/** 带时间轴的歌词行 */
+const timedLyrics = computed(() => buildTimeline(lyricLines.value, lyricDuration.value))
+/** 当前高亮的歌词行下标：时长未知（-1）时不高亮 */
+const activeLyricIndex = computed(() =>
+  lyricDuration.value > 0 ? findActiveIndex(timedLyrics.value, currentTime.value) : -1
+)
+
+const lyricsHint = computed(() => {
+  if (!lyricLines.value.length) return ''
+  if (lyricDuration.value <= 0) return '音频加载完成后即可生成时间轴'
+  return hasLrcTimestamps.value
+    ? '含时间戳歌词，按时间戳精确同步；点击行可跳转'
+    : '歌词无时间戳，时间轴按字符权重估算；点击行可跳转'
+})
+
+/** 当前行变化时把歌词列表滚动到居中位置（仅面板打开时，避免无谓渲染） */
+watch(activeLyricIndex, (index) => {
+  if (!lyricsVisible.value || index < 0) return
+  void nextTick(() => {
+    const list = lyricsListRef.value
+    if (!list) return
+    const element = list.children[index] as HTMLElement | undefined
+    if (!element) return
+    const target = element.offsetTop - list.clientHeight / 2 + element.clientHeight / 2
+    list.scrollTo({ top: Math.max(0, target), behavior: 'smooth' })
+  })
+})
+
+/** 点击歌词行：跳转到该行开始时间（时间轴已构建时可用） */
+const seekToLyric = (index: number) => {
+  const audio = audioRef.value
+  const line = timedLyrics.value[index]
+  if (!audio || !line || lyricDuration.value <= 0) return
+  const audioDuration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : lyricDuration.value
+  const target = Math.min(Math.max(line.start, 0), Math.max(0, audioDuration - 0.2))
+  audio.currentTime = target
+  currentTime.value = target
+  // 跳转后立即持久化位置，刷新时从新位置恢复
+  if (props.track) {
+    lastPersistedSec = Math.floor(target)
+    persistCurrent(props.track, target, playing.value)
+  }
 }
 
 /** 切换曲目：直接交给 <audio> 流式加载（渐进播放 + Range 续传），不再预先下载完整文件。 */
@@ -650,6 +793,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   stopGestureResume()
   musicPlayerStore.registerControls(null)
+  musicPlayerStore.setPlaying(false)
   if (props.track) {
     persistCurrent(props.track, currentTime.value, playing.value)
   }
@@ -842,5 +986,76 @@ onBeforeUnmount(() => {
   margin-top: 2px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+
+/* 同步歌词面板：行居中排版，当前行高亮；列表 position:relative 供 offsetTop 计算滚动位置 */
+.lyrics-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.lyrics-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.lyrics-title {
+  flex: none;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lyrics-hint {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  text-align: right;
+}
+
+.lyrics-state {
+  padding: 36px 0;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.lyrics-list {
+  position: relative;
+  max-height: 340px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.lyric-line {
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  white-space: pre-wrap;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.lyric-line:hover {
+  background: var(--el-fill-color-light);
+}
+
+/* 段落标记（[主歌] 等）：弱化展示 */
+.lyric-line.is-section {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+/* 当前行：主题色高亮 */
+.lyric-line.is-active {
+  color: var(--el-color-primary);
+  font-weight: 600;
+  background: rgba(var(--el-color-primary-rgb), 0.08);
 }
 </style>

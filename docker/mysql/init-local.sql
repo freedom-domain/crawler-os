@@ -337,6 +337,16 @@ CREATE TABLE IF NOT EXISTS ai_music_generation (
     KEY idx_ai_music_generation_user (user_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS ai_music_config (
+    id VARCHAR(64) NOT NULL COMMENT '配置标识：固定 default（单行）',
+    base_url VARCHAR(512) NOT NULL DEFAULT '' COMMENT '音乐生成服务基础地址',
+    model VARCHAR(128) NOT NULL DEFAULT 'ace_music' COMMENT '模型名称',
+    api_key VARCHAR(1024) NOT NULL DEFAULT '' COMMENT 'API Key（服务未鉴权时留空）',
+    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='音乐生成接口配置';
+
 CREATE TABLE IF NOT EXISTS ai_model_provider (
     id BIGINT NOT NULL AUTO_INCREMENT,
     name VARCHAR(128) NOT NULL,

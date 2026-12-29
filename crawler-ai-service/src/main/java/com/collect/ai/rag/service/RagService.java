@@ -2077,15 +2077,16 @@ public class RagService {
 
     /**
      * AI 一键生成：根据用户指定的音乐风格（可附补充描述），单次调用聊天模型同时产出
-     * 歌曲名称、风格描述与歌词（保证三者风格一致），供音乐生成表单一次性填充。
+     * 歌曲名称、推荐时长、风格描述与歌词（保证风格一致），供音乐生成表单一次性填充。
      */
     public MusicAssistAllResponse generateMusicAssistAll(String name, String style, String prompt, String lyrics, Long chatModelId) {
         if (!assistHasText(prompt) && !assistHasText(style)) {
             throw new BizException("请先选择音乐风格或输入风格描述");
         }
         String systemPrompt = "你是一位音乐创作助手。根据用户指定的音乐风格（可附补充描述），一次性创作一首完整的歌曲。"
-                + "输出一个合法 JSON 对象，且仅输出该 JSON（不要 Markdown 代码围栏、不要任何解释），包含三个字段："
+                + "输出一个合法 JSON 对象，且仅输出该 JSON（不要 Markdown 代码围栏、不要任何解释），包含四个字段："
                 + "name=简洁贴切的中文歌曲名称（不超过20字）；"
+                + "duration=歌曲推荐时长（秒，整数，60-300 之间，根据歌词篇幅与风格节奏判断）；"
                 + "description=详细的音乐风格描述（涵盖曲风/流派、情绪氛围、主要乐器、节奏速度、人声类型，"
                 + "用于 AI 音乐生成，风格术语可中英混合；若用户指定了音乐风格，须以该风格为核心展开）；"
                 + "lyrics=完整歌词（用 [前奏]、[主歌]、[副歌]、[Bridge]、[尾奏] 等段落标记，贴合风格意境；"
@@ -2096,7 +2097,7 @@ public class RagService {
         if (assistHasText(prompt)) user.append("音乐风格描述：").append(prompt.trim()).append('\n');
         if (assistHasText(name)) user.append("歌曲名称参考：").append(name.trim()).append('\n');
         if (assistHasText(lyrics)) user.append("歌词参考：\n").append(lyrics.trim()).append('\n');
-        user.append("请据此创作这首歌的名称、风格描述与歌词。");
+        user.append("请据此创作这首歌的名称、推荐时长、风格描述与歌词。");
 
         try {
             RagProperties.Rag rag = assistRagConfig(chatModelId);
@@ -2140,7 +2141,7 @@ public class RagService {
         }
     }
 
-    /** 解析一键生成返回的 JSON（容忍 Markdown 围栏与前后多余文本），映射为名称/描述/歌词。 */
+    /** 解析一键生成返回的 JSON（容忍 Markdown 围栏与前后多余文本），映射为名称/推荐时长/描述/歌词。 */
     private MusicAssistAllResponse parseMusicAssistAll(String content) {
         String json = cleanAssistContent(content);
         int start = json.indexOf('{');
@@ -2152,6 +2153,7 @@ public class RagService {
         try {
             JsonNode node = objectMapper.readTree(json);
             result.setName(assistJsonText(node, "name"));
+            result.setDurationSec(assistJsonDuration(node));
             result.setDescription(assistJsonText(node, "description", "style_description", "prompt"));
             result.setLyrics(assistJsonText(node, "lyrics"));
         } catch (Exception e) {
@@ -2163,6 +2165,28 @@ public class RagService {
             throw new BizException("AI 未生成有效内容，请重试");
         }
         return result;
+    }
+
+    /**
+     * 从 JSON 节点取推荐时长（秒）：兼容常见别名与「180秒」类带单位文本（提取首个整数）；
+     * 缺失或非法返回 null，合法值钳制到生成表单允许范围 [1, 600]。
+     */
+    private Integer assistJsonDuration(JsonNode node) {
+        for (String field : new String[] { "duration", "duration_sec", "durationSec" }) {
+            JsonNode value = node.get(field);
+            if (value == null) continue;
+            Integer seconds = null;
+            if (value.isNumber()) {
+                seconds = value.asInt();
+            } else if (value.isTextual()) {
+                Matcher matcher = Pattern.compile("\\d{1,4}").matcher(value.asText());
+                if (matcher.find()) seconds = Integer.parseInt(matcher.group());
+            }
+            if (seconds != null && seconds > 0) {
+                return Math.min(Math.max(seconds, 1), 600);
+            }
+        }
+        return null;
     }
 
     /** 从 JSON 节点取文本字段：兼容常见别名；缺失或空白返回 null。 */
