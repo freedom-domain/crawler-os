@@ -13,7 +13,7 @@
   />
   <!-- 收起态：整体缩小为右下角悬浮方框，点击展开；audio 元素在条件分支之外，收起不中断播放 -->
   <div
-    v-if="collapsed && (track || playlist.length)"
+    v-if="collapsed && !musicPlayerStore.hidden && (track || playlist.length)"
     class="music-player-mini"
     :title="track ? `展开播放器：${track.name}` : '展开播放器'"
     @click="toggleCollapsed"
@@ -21,7 +21,7 @@
     <el-icon><VideoPause v-if="playing" /><VideoPlay v-else /></el-icon>
   </div>
   <!-- 全屏模式：整屏展示（大标题 + 大歌词 + 完整控制条）；走浏览器全屏 API，Esc 或退出按钮回到播放条 -->
-  <div v-else-if="fullscreen && (track || playlist.length)" ref="fullscreenRef" class="music-player-fullscreen">
+  <div v-else-if="fullscreen && !musicPlayerStore.hidden && (track || playlist.length)" ref="fullscreenRef" class="music-player-fullscreen">
     <div class="fs-header">
       <div
         class="fs-title"
@@ -46,7 +46,7 @@
             <span v-if="!loading && !error"><span class="sub-label">格式</span><span class="sub-value">{{ String(track.audioFormat || 'wav').toUpperCase() }}</span></span>
           </template>
         </template>
-        <span v-else>共 {{ playlist.length }} 首，点击播放从列表首曲开始</span>
+        <span v-else>{{ playlist.length ? `共 ${playlist.length} 首，点击播放从列表首曲开始` : '暂无曲目' }}</span>
         <span v-if="remotePlaying" class="remote-hint">正在其他窗口播放</span>
       </div>
       <!-- 全屏播放历史/播放列表面板：teleported=false 使弹层渲染在全屏元素内部（浏览器全屏时挂载到 body 的弹层不可见） -->
@@ -233,8 +233,8 @@
       <span class="player-time">{{ formatTime(duration) }}</span>
     </div>
   </div>
-  <!-- 展开态：完整播放器条 -->
-  <div v-else-if="track || playlist.length" class="music-player">
+  <!-- 展开态：完整播放器条——隐藏开关关闭时始终显示（含无曲目且无列表的空状态）；✕ 关闭按钮只暂停并隐藏（保留曲目/播放列表），开关重新打开即恢复 -->
+  <div v-else-if="!musicPlayerStore.hidden" class="music-player">
     <!-- 歌曲信息：左侧独立一列（歌名 + 创作信息） -->
     <div class="player-info">
       <div
@@ -260,7 +260,7 @@
             <span v-if="!loading && !error"><span class="sub-label">格式</span><span class="sub-value">{{ String(track.audioFormat || 'wav').toUpperCase() }}</span></span>
           </template>
         </template>
-        <span v-else>共 {{ playlist.length }} 首，点击播放从列表首曲开始</span>
+        <span v-else>{{ playlist.length ? `共 ${playlist.length} 首，点击播放从列表首曲开始` : '暂无曲目' }}</span>
         <span v-if="remotePlaying" class="remote-hint">正在其他窗口播放</span>
       </div>
     </div>
@@ -458,13 +458,13 @@
             </div>
           </div>
         </el-popover>
-        <el-button circle text title="全屏模式" @click="toggleFullscreen">
+        <el-button circle text title="全屏模式" :disabled="!track && !playlist.length" @click="toggleFullscreen">
           <el-icon><FullScreen /></el-icon>
         </el-button>
         <el-button circle text title="收起播放器" @click="toggleCollapsed">
           <el-icon><ArrowDown /></el-icon>
         </el-button>
-        <el-button circle text class="player-close-btn" title="关闭播放器" @click="handleClose">
+        <el-button circle text class="player-close-btn" title="暂停并隐藏播放器（保留曲目与播放列表）" @click="handleClose">
           <el-icon><CircleClose /></el-icon>
         </el-button>
       </div>
@@ -645,8 +645,15 @@ const removeHistoryAt = (index: number) => {
   persistPlayHistory()
 }
 
-/** 历史条目加入播放列表：剥离历史专有字段（playedAt/playCount），复用播放列表加入逻辑（按 ID 去重 + 提示） */
-const addHistoryToPlaylist = (item: PlayHistoryItem) => {
+/** 历史条目加入播放列表：剥离历史专有字段（playedAt/playCount），复用播放列表加入逻辑（按 ID 去重 + 提示）。
+ *  播放历史仅本机保存，曲目可能已被删除：加入前先查详情校验记录仍存在，避免加入无法播放的条目；
+ *  记录不存在/无权访问等错误由请求拦截器统一弹出后端提示（如「生成记录不存在」），此处直接拦截不加入。 */
+const addHistoryToPlaylist = async (item: PlayHistoryItem) => {
+  try {
+    await musicHistoryDetail(String(item.id))
+  } catch {
+    return
+  }
   addToPlaylist({
     id: item.id,
     name: item.name,
@@ -900,11 +907,19 @@ watch(playing, (value) => {
   musicPlayerStore.setPlaying(value)
 }, { immediate: true })
 
-// 同步显示状态到全局 store（有曲目或播放列表 = 底栏/迷你球/全屏可见）：音乐生成等页面
-// 仅在播放器显示时，才于生成完成后「加入播放列表并接续播放新曲目」（未显示则保持隐藏）；无曲目且无列表时完全隐藏
-watch(() => !!(props.track || playlist.value.length), (value) => {
+// 同步显示状态到全局 store：播放器条在隐藏开关关闭时始终显示（含无曲目且无列表的空状态），
+// 音乐生成等页面据此在播放器显示时于生成完成后「加入播放列表并接续播放新曲目」；开关打开（隐藏）时视为未显示（音频仍在播放）
+watch(() => !musicPlayerStore.hidden, (value) => {
   musicPlayerStore.setVisible(value)
 }, { immediate: true })
+
+// 隐藏开关打开时若处于全屏模式：退出全屏视图（audio 元素独立于 UI 分支，播放不中断）；
+// 开关为响应式 store 状态，音乐页头部切换即生效
+watch(() => musicPlayerStore.hidden, (value) => {
+  if (value && fullscreen.value) {
+    exitFullscreen()
+  }
+})
 
 const playerTitle = computed(() => {
   if (loading.value) return '音频加载中…'
@@ -1337,10 +1352,12 @@ const playNext = () => {
   if (target) emit('track-change', target)
 }
 
-/** 关闭按钮：一键完全关闭——停止播放并清空播放列表，播放器随之隐藏（曲目随时可从历史记录重新播放/入列）。 */
+/** 关闭按钮：暂停播放并隐藏播放器条——不清空当前曲目与播放列表，
+ *  经音乐页「播放器」开关重新显示后可直接续播/继续播放列表。 */
 const handleClose = () => {
-  emit('clear')
-  clearPlaylist()
+  audioRef.value?.pause()
+  if (fullscreen.value) exitFullscreen()
+  musicPlayerStore.setHidden(true)
 }
 
 /** 点击歌名：携带 ?detail=<id> 跳转音乐生成页打开曲目详情抽屉；全屏状态下先退出全屏（抽屉挂 body，会被全屏元素遮挡）。 */

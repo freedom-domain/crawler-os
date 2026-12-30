@@ -120,7 +120,7 @@
     </el-container>
     </el-container>
 
-    <!-- 全局音乐播放器：全宽常驻底栏（独立于侧边栏、横跨整个窗口底部），始终可见、不随页面内容滚动；无曲目且无播放列表时自动隐藏 -->
+    <!-- 全局音乐播放器：全宽常驻底栏（独立于侧边栏、横跨整个窗口底部），不随页面内容滚动；显隐由音乐页「播放器」开关控制（无曲目且无列表时显示空状态） -->
     <MusicPlayer
       :track="musicPlayerStore.currentTrack"
       @clear="musicPlayerStore.clearTrack()"

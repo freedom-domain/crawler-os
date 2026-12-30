@@ -20,9 +20,31 @@ export const useMusicPlayerStore = defineStore('musicPlayer', () => {
   /** 当前是否正在播放：MusicPlayer 同步自身播放状态；页面据此判断播放器是否空闲（无曲目或已暂停） */
   const isPlaying = ref(false)
 
-  /** 播放器当前是否显示（有可见界面：底栏/迷你球/全屏，即有曲目或播放列表）；无曲目且无列表时完全隐藏。
-   *  音乐生成等页面据此决定「生成完成后是否仅在播放器显示时才加入播放列表并接续播放新曲目」（未显示则保持隐藏） */
+  /** 播放器当前是否显示：隐藏开关关闭即为显示（底栏常驻，含无曲目且无列表的空状态；迷你球/全屏需有曲目或列表）。
+   *  音乐生成等页面据此决定「生成完成后是否仅在播放器显示时才加入播放列表并接续播放新曲目」（隐藏时保持不显示） */
   const visible = ref(false)
+
+  /** 播放器界面隐藏开关（用户偏好，localStorage 持久化）：隐藏后底栏/迷你球/全屏 UI 均不显示，
+ *  音频播放不受影响（audio 元素独立于 UI 分支）；音乐页头部开关控制 */
+  const PLAYER_HIDDEN_STORAGE_KEY = 'crawler-music-player-hidden'
+  const loadPlayerHidden = (): boolean => {
+    try {
+      return localStorage.getItem(PLAYER_HIDDEN_STORAGE_KEY) === '1'
+    } catch {
+      return false
+    }
+  }
+  const hidden = ref(loadPlayerHidden())
+
+  /** 设置播放器界面隐藏开关（持久化到 localStorage） */
+  const setHidden = (value: boolean) => {
+    hidden.value = value
+    try {
+      localStorage.setItem(PLAYER_HIDDEN_STORAGE_KEY, value ? '1' : '0')
+    } catch {
+      // 存储失败忽略（如隐私模式）
+    }
+  }
 
   /** 播放器组件注册的方法集合（组件未挂载时为 null） */
   let controls: MusicPlayerControls | null = null
@@ -42,8 +64,10 @@ export const useMusicPlayerStore = defineStore('musicPlayer', () => {
     visible.value = value
   }
 
-  /** 播放曲目：当前曲目则从头播放，否则切换曲目 */
+  /** 播放曲目：当前曲目则从头播放，否则切换曲目；同时显示播放器条
+   *  （页面点击播放时即使播放器此前被隐藏也会展示出来） */
   const play = (track: MusicPlayerTrack) => {
+    hidden.value = false
     if (currentTrack.value && String(currentTrack.value.id) === String(track.id)) {
       controls?.restart()
       return
@@ -71,5 +95,5 @@ export const useMusicPlayerStore = defineStore('musicPlayer', () => {
     currentTrack.value = null
   }
 
-  return { currentTrack, isPlaying, visible, setPlaying, setVisible, registerControls, play, setTrack, addToPlaylist, removeFromPlaylist, clearTrack }
+  return { currentTrack, isPlaying, visible, hidden, setPlaying, setVisible, setHidden, registerControls, play, setTrack, addToPlaylist, removeFromPlaylist, clearTrack }
 })

@@ -5,6 +5,17 @@
         <div class="card-header-row">
           <span>音乐列表</span>
           <div class="card-header-actions">
+            <!-- 播放器显示开关：控制底部全局播放器条（含迷你球/全屏入口）的界面显隐，偏好持久化；隐藏不影响正在播放的音频 -->
+            <el-tooltip content="显示/隐藏底部全局播放器条（不影响正在播放的音频）" placement="top">
+              <div class="player-bar-switch">
+                <span class="player-bar-switch-label">播放器</span>
+                <el-switch
+                  :model-value="!musicPlayerStore.hidden"
+                  size="small"
+                  @change="(value: any) => musicPlayerStore.setHidden(!value)"
+                />
+              </div>
+            </el-tooltip>
             <!-- 接口配置仅管理员可见：后端 GET/PUT /ai/music/config 为管理员接口 -->
             <el-button v-if="isAdmin" :icon="Setting" @click="musicConfigDrawerVisible = true">接口配置</el-button>
             <el-button :icon="Timer" @click="openAutoGenDrawer">自动生成</el-button>
@@ -2275,6 +2286,17 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* 播放器显示开关：标签 + 开关水平排列 */
+.player-bar-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.player-bar-switch-label {
+  font-size: 13px;
+  color: var(--ink-500);
 }
 
 /* AI 生成按钮行：右对齐；textarea 场景留出字数统计的高度，避免重叠 */
