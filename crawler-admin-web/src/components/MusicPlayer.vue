@@ -1303,8 +1303,13 @@ const ensureInPlaylist = (record: MusicPlayerTrack) => {
 const removeAt = (index: number) => {
   const [removed] = playlist.value.splice(index, 1)
   persistPlaylist()
-  if (removed && props.track && String(props.track.id) === String(removed.id)) {
-    emit('track-change', null)
+  if (!removed || !props.track || String(props.track.id) !== String(removed.id)) return
+  // 移除的是当前曲目：自动播放下一首（原位置的下一首）；没有下一首则清空当前曲目状态
+  const next = playlist.value[index]
+  if (next) {
+    emit('track-change', next)
+  } else {
+    emit('clear')
   }
 }
 
@@ -1368,7 +1373,31 @@ const openTrackDetail = () => {
   void router.push({ path: '/ai-music', query: { detail: String(track.id) } })
 }
 
-defineExpose({ restart, addToPlaylist, removeFromPlaylist })
+/** 生成记录被删除后：批量从播放列表移除被删曲目；若当前曲目在被删之列，
+ *  自动切到下一首（被删曲目原位置之后的第一首未删曲目）；没有下一首则清空当前曲目状态。 */
+const handleTracksDeleted = (ids: (string | number)[]) => {
+  if (!ids?.length) return
+  const idSet = new Set(ids.map(String))
+  const current = props.track
+  const wasCurrent = !!current && idSet.has(String(current.id))
+  const currentIndex = current
+    ? playlist.value.findIndex(item => String(item.id) === String(current.id))
+    : -1
+  // 下一首：当前曲目之后首个未被删除的曲目；当前曲目不在列表时取剩余列表首曲
+  const next = wasCurrent
+    ? playlist.value.slice(currentIndex >= 0 ? currentIndex + 1 : 0).find(item => !idSet.has(String(item.id)))
+    : undefined
+  playlist.value = playlist.value.filter(item => !idSet.has(String(item.id)))
+  persistPlaylist()
+  if (!wasCurrent) return
+  if (next) {
+    emit('track-change', next)
+  } else {
+    emit('clear')
+  }
+}
+
+defineExpose({ restart, addToPlaylist, removeFromPlaylist, handleTracksDeleted })
 
 // 在 watch 的 immediate 运行前读取持久化的当前曲目，供 onMounted 恢复
 const persistedCurrent = loadPersistedCurrent()
@@ -1409,7 +1438,7 @@ onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
   document.addEventListener('fullscreenchange', onFullscreenChange)
   // 注册播放器方法到全局 store，页面（如音乐生成）通过 store 调用播放/播放列表操作
-  musicPlayerStore.registerControls({ restart, addToPlaylist, removeFromPlaylist })
+  musicPlayerStore.registerControls({ restart, addToPlaylist, removeFromPlaylist, handleTracksDeleted })
   // 跨标签单例：建立 BroadcastChannel 监听其他标签的播放协调；页面隐藏/关闭前通知其他标签
   if (typeof BroadcastChannel !== 'undefined') {
     playerChannel = new BroadcastChannel('crawler-music-player')

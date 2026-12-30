@@ -1784,10 +1784,8 @@ const removeRecord = async (record: any) => {
   try {
     await deleteMusicHistory(record.id)
     ElMessage.success('已删除')
-    if (musicPlayerStore.currentTrack?.id === record.id) {
-      musicPlayerStore.clearTrack()
-    }
-    musicPlayerStore.removeFromPlaylist(record.id)
+    // 播放器状态清理：从播放列表移除；若删除的是正在播放的曲目则自动切下一首（没有下一首则清空状态）
+    musicPlayerStore.handleTracksDeleted([record.id])
     if (list.value.length === 1 && page.value > 1) {
       page.value -= 1
     }
@@ -1820,13 +1818,8 @@ const handleBatchDelete = async () => {
     const ids = selectedRows.value.map(row => row.id)
     const res: any = await deleteMusicHistoryBatch(ids)
     ElMessage.success(`已删除 ${res?.data ?? ids.length} 条记录`)
-    // 播放器状态清理：当前曲目被删则清空播放器，播放列表中一并移除
-    for (const row of selectedRows.value) {
-      if (musicPlayerStore.currentTrack?.id === row.id) {
-        musicPlayerStore.clearTrack()
-      }
-      musicPlayerStore.removeFromPlaylist(row.id)
-    }
+    // 播放器状态清理：批量从播放列表移除；若正在播放的曲目被删则自动切下一首（没有下一首则清空状态）
+    musicPlayerStore.handleTracksDeleted(ids)
     // 被删记录若仍在生成跟踪中，结束其轮询，避免「生成任务已结束」误报
     for (const id of ids) {
       pendingRecordIds.delete(String(id))

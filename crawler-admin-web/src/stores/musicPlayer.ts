@@ -7,6 +7,7 @@ interface MusicPlayerControls {
   restart: () => void
   addToPlaylist: (track: MusicPlayerTrack) => void
   removeFromPlaylist: (id: string | number) => void
+  handleTracksDeleted: (ids: (string | number)[]) => void
 }
 
 /**
@@ -90,10 +91,15 @@ export const useMusicPlayerStore = defineStore('musicPlayer', () => {
     controls?.removeFromPlaylist(id)
   }
 
+  /** 生成记录被删除：播放器批量移除播放列表中的被删曲目；当前曲目被删时自动切下一首（没有下一首则清空当前曲目状态） */
+  const handleTracksDeleted = (ids: (string | number)[]) => {
+    controls?.handleTracksDeleted(ids)
+  }
+
   /** 清空当前曲目（播放器关闭按钮/记录被删除） */
   const clearTrack = () => {
     currentTrack.value = null
   }
 
-  return { currentTrack, isPlaying, visible, hidden, setPlaying, setVisible, setHidden, registerControls, play, setTrack, addToPlaylist, removeFromPlaylist, clearTrack }
+  return { currentTrack, isPlaying, visible, hidden, setPlaying, setVisible, setHidden, registerControls, play, setTrack, addToPlaylist, removeFromPlaylist, handleTracksDeleted, clearTrack }
 })

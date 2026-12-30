@@ -176,11 +176,6 @@ public class MusicGenerationService {
         if (durationSec > maxDurationSec) {
             throw new BizException("时长不能超过 " + maxDurationSec + " 秒（音乐模型单次生成上限，可在音乐生成模型配置调整）");
         }
-        // 时长完整性保证：时长必须足够完整生成歌词，否则提示加大时长或删减歌词
-        int lyricsMinSec = MusicDurationEstimator.estimateMinSec(lyrics);
-        if (durationSec < lyricsMinSec) {
-            throw new BizException("当前歌词无法在 " + durationSec + " 秒内完整生成，请至少设置 " + lyricsMinSec + " 秒（或删减歌词）");
-        }
         int seed = request.getSeed() == null ? 42 : request.getSeed();
         int steps = firstInt(request.getSteps(), protocol.getDefaultSteps(), musicProperties.getDefaultSteps());
         if (steps < 1 || steps > MAX_INFERENCE_STEPS) {
