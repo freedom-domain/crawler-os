@@ -15,6 +15,7 @@ spring:
 
 minio:
   bucket: ${MINIO_BUCKET:crawler-knowledge-local}
+  music-bucket: ${MINIO_MUSIC_BUCKET:crawler-music-local}
 
 app:
   ai:
