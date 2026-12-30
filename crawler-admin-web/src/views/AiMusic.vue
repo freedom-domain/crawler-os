@@ -73,7 +73,7 @@
           </el-table-column>
           <el-table-column prop="modelName" label="模型" width="140" show-overflow-tooltip resizable />
           <el-table-column prop="durationSec" label="时长" width="80" align="center" resizable>
-            <template #default="{ row }">{{ row.durationSec }}s</template>
+            <template #default="{ row }">{{ formatDuration(row.durationSec) }}</template>
           </el-table-column>
           <el-table-column prop="audioFormat" label="格式" width="80" align="center" resizable>
             <template #default="{ row }">{{ isPendingStatus(row.status) ? '—' : String(row.audioFormat || 'wav').toUpperCase() }}</template>
@@ -1883,6 +1883,16 @@ const formatSize = (bytes: any) => {
   if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(2)} MB`
   if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`
   return `${value} B`
+}
+
+/** 音频时长秒数转「分秒」展示：不足 1 分钟按秒（如 45s），1 分钟及以上按「X分YY秒」（如 3分20秒）；无效值显示「—」 */
+const formatDuration = (seconds: any) => {
+  const total = Math.round(Number(seconds || 0))
+  if (!Number.isFinite(total) || total <= 0) return '—'
+  const mins = Math.floor(total / 60)
+  const secs = total % 60
+  if (mins === 0) return `${secs}s`
+  return `${mins}分${String(secs).padStart(2, '0')}秒`
 }
 
 /** 格式化生成耗时：不足 1 秒按毫秒、不足 1 分钟按秒、1 分钟及以上按「X 分 Y 秒」；生成中（0）由列模板显示「—」 */
