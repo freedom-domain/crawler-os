@@ -91,12 +91,25 @@
       </div>
     </component>
 
-    <el-dialog
-      v-model="dialogVisible"
-      :title="editingId === null ? '新增向量模型' : '编辑向量模型'"
-      width="640px"
+    <el-drawer
+      v-model="drawerVisible"
+      direction="rtl"
+      size="min(600px, 94vw)"
+      :show-close="false"
+      :close-on-click-modal="false"
+      append-to-body
+      class="model-edit-drawer"
       @closed="resetForm"
     >
+      <template #header>
+        <div class="drawer-header-row">
+          <strong class="drawer-title">{{ editingId === null ? '新增向量模型' : '编辑向量模型' }}</strong>
+          <el-button link aria-label="关闭" title="关闭" @click="drawerVisible = false">
+            <el-icon><Close /></el-icon>
+          </el-button>
+        </div>
+      </template>
+
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
         <div class="form-grid">
           <el-form-item label="配置名称" prop="name">
@@ -164,17 +177,32 @@
         </div>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="saveModel">保存</el-button>
+        <div class="drawer-footer">
+          <el-button @click="drawerVisible = false">取消</el-button>
+          <el-button type="primary" :loading="saving" @click="saveModel">保存</el-button>
+        </div>
       </template>
-    </el-dialog>
+    </el-drawer>
 
-    <el-dialog
-      v-model="apiKeyDialogVisible"
-      title="编辑 API Key"
-      width="520px"
+    <el-drawer
+      v-model="apiKeyDrawerVisible"
+      direction="rtl"
+      size="min(420px, 94vw)"
+      :show-close="false"
+      :close-on-click-modal="false"
+      append-to-body
+      class="api-key-drawer"
       @closed="apiKeyValue = ''"
     >
+      <template #header>
+        <div class="drawer-header-row">
+          <strong class="drawer-title">编辑 API Key</strong>
+          <el-button link aria-label="关闭" title="关闭" @click="apiKeyDrawerVisible = false">
+            <el-icon><Close /></el-icon>
+          </el-button>
+        </div>
+      </template>
+
       <el-input
         v-model="apiKeyValue"
         type="password"
@@ -183,18 +211,20 @@
         placeholder="请输入新的 API Key；留空并保存可清除"
       />
       <template #footer>
-        <el-button :disabled="!apiKeyValue" @click="copyApiKey">复制 API Key</el-button>
-        <el-button @click="apiKeyDialogVisible = false">关闭</el-button>
-        <el-button type="primary" :loading="apiKeySaving" @click="saveApiKey">保存</el-button>
+        <div class="drawer-footer">
+          <el-button :disabled="!apiKeyValue" @click="copyApiKey">复制 API Key</el-button>
+          <el-button @click="apiKeyDrawerVisible = false">关闭</el-button>
+          <el-button type="primary" :loading="apiKeySaving" @click="saveApiKey">保存</el-button>
+        </div>
       </template>
-    </el-dialog>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { CopyDocument, Delete, Edit } from '@element-plus/icons-vue'
+import { Close, CopyDocument, Delete, Edit } from '@element-plus/icons-vue'
 import {
   createVectorModel, deleteVectorModel, discoverVectorModels, getVectorModelApiKey,
   getVectorModelPage, updateVectorModel, updateVectorModelApiKey, getModelProviders
@@ -247,10 +277,10 @@ const form = reactive(emptyModel())
 const formRef = ref<FormInstance>()
 const loading = ref(false)
 const saving = ref(false)
-const dialogVisible = ref(false)
+const drawerVisible = ref(false)
 const editingId = ref<string | null>(null)
 const apiKeyConfigured = ref(false)
-const apiKeyDialogVisible = ref(false)
+const apiKeyDrawerVisible = ref(false)
 const apiKeyValue = ref('')
 const apiKeySaving = ref(false)
 const editingApiKeyModel = ref<VectorModel | null>(null)
@@ -305,7 +335,7 @@ const openCreate = () => {
   apiKeyConfigured.value = false
   availableModels.value = []
   Object.assign(form, emptyModel())
-  dialogVisible.value = true
+  drawerVisible.value = true
 }
 
 const openEdit = (model: VectorModel) => {
@@ -322,7 +352,7 @@ const openEdit = (model: VectorModel) => {
     topK: model.topK,
     maxTokens: model.maxTokens ?? undefined
   })
-  dialogVisible.value = true
+  drawerVisible.value = true
 }
 
 const openCopy = (model: VectorModel) => {
@@ -339,7 +369,7 @@ const openCopy = (model: VectorModel) => {
     topK: model.topK,
     maxTokens: model.maxTokens ?? undefined
   })
-  dialogVisible.value = true
+  drawerVisible.value = true
 }
 
 const clearDiscoveredModels = () => {
@@ -399,7 +429,7 @@ const saveModel = async () => {
       : await updateVectorModel(editingId.value, form)
     if (!response) return
     ElMessage.success('向量模型已保存')
-    dialogVisible.value = false
+    drawerVisible.value = false
     await loadModels()
   } catch {
     ElMessage.error('保存向量模型失败')
@@ -434,12 +464,12 @@ const handleRowAction = (command: string, model: VectorModel) => {
 const editApiKey = async (model: VectorModel) => {
   editingApiKeyModel.value = model
   apiKeyValue.value = ''
-  apiKeyDialogVisible.value = true
+  apiKeyDrawerVisible.value = true
   try {
     const response: any = await getVectorModelApiKey(model.id)
     if (response) apiKeyValue.value = response.data || ''
   } catch {
-    apiKeyDialogVisible.value = false
+    apiKeyDrawerVisible.value = false
     ElMessage.error('读取 API Key 失败')
   }
 }
@@ -462,7 +492,7 @@ const saveApiKey = async () => {
     await updateVectorModelApiKey(model.id, apiKeyValue.value)
     model.apiKeyConfigured = Boolean(apiKeyValue.value.trim())
     ElMessage.success('API Key 已更新')
-    apiKeyDialogVisible.value = false
+    apiKeyDrawerVisible.value = false
   } catch {
     ElMessage.error('更新 API Key 失败')
   } finally {
@@ -510,5 +540,16 @@ onMounted(() => {
   .card-header { flex-direction: column; }
   .form-grid { grid-template-columns: 1fr; }
   .model-filters { grid-template-columns: 1fr; }
+}
+
+.drawer-header-row { display: flex; justify-content: space-between; align-items: center; width: 100%; }
+.drawer-title { font-size: 16px; font-weight: 600; color: var(--ink-900); }
+.drawer-footer { display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
+
+:global(.model-edit-drawer .el-drawer__header),
+:global(.api-key-drawer .el-drawer__header) {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
 }
 </style>

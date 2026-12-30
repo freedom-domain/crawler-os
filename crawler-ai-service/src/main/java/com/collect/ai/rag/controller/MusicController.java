@@ -3,6 +3,9 @@ package com.collect.ai.rag.controller;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.collect.ai.rag.dto.MusicAssistAllResponse;
 import com.collect.ai.rag.dto.MusicAssistRequest;
+import com.collect.ai.rag.dto.MusicAutoGenTaskRequest;
+import com.collect.ai.rag.dto.MusicAutoGenTaskResponse;
+import com.collect.ai.rag.dto.MusicAutoGenTaskRunResponse;
 import com.collect.ai.rag.dto.MusicBatchDeleteRequest;
 import com.collect.ai.rag.dto.MusicConfigRequest;
 import com.collect.ai.rag.dto.MusicConfigResponse;
@@ -12,6 +15,7 @@ import com.collect.ai.rag.dto.MusicProtocolRequest;
 import com.collect.ai.rag.dto.MusicProtocolResponse;
 import com.collect.ai.rag.dto.MusicRenameRequest;
 import com.collect.ai.rag.service.MusicGenerationService;
+import com.collect.ai.rag.service.MusicAutoGenTaskService;
 import com.collect.ai.rag.service.MusicConfigService;
 import com.collect.ai.rag.service.MusicProtocolService;
 import com.collect.ai.rag.service.RagService;
@@ -56,6 +60,7 @@ public class MusicController {
     private final MusicGenerationService musicGenerationService;
     private final MusicConfigService musicConfigService;
     private final MusicProtocolService musicProtocolService;
+    private final MusicAutoGenTaskService musicAutoGenTaskService;
     private final RagService ragService;
 
     @Operation(summary = "提交音乐生成")
@@ -205,6 +210,57 @@ public class MusicController {
     public R<Void> deleteProtocol(@PathVariable Long id) {
         requireAdmin();
         musicProtocolService.delete(id);
+        return R.ok();
+    }
+
+    @Operation(summary = "查询音乐自动生成任务列表")
+    @GetMapping("/auto-gen-tasks")
+    public R<List<MusicAutoGenTaskResponse>> listAutoGenTasks() {
+        requireMusicPermission();
+        return R.ok(musicAutoGenTaskService.list(LoginUtils.getUserId()));
+    }
+
+    @Operation(summary = "创建音乐自动生成任务")
+    @PostMapping("/auto-gen-tasks")
+    public R<MusicAutoGenTaskResponse> createAutoGenTask(@RequestBody MusicAutoGenTaskRequest request) {
+        requireMusicPermission();
+        return R.ok(musicAutoGenTaskService.create(LoginUtils.getUserId(), request));
+    }
+
+    @Operation(summary = "更新音乐自动生成任务")
+    @PutMapping("/auto-gen-tasks/{id}")
+    public R<MusicAutoGenTaskResponse> updateAutoGenTask(@PathVariable Long id,
+                                                         @RequestBody MusicAutoGenTaskRequest request) {
+        requireMusicPermission();
+        return R.ok(musicAutoGenTaskService.update(id, LoginUtils.getUserId(), request));
+    }
+
+    @Operation(summary = "启用/停用音乐自动生成任务")
+    @PutMapping("/auto-gen-tasks/{id}/toggle")
+    public R<MusicAutoGenTaskResponse> toggleAutoGenTask(@PathVariable Long id, @RequestParam boolean enabled) {
+        requireMusicPermission();
+        return R.ok(musicAutoGenTaskService.toggle(id, LoginUtils.getUserId(), enabled));
+    }
+
+    @Operation(summary = "立即运行音乐自动生成任务")
+    @PostMapping("/auto-gen-tasks/{id}/run")
+    public R<MusicAutoGenTaskResponse> runAutoGenTask(@PathVariable Long id) {
+        requireMusicPermission();
+        return R.ok(musicAutoGenTaskService.runNow(id, LoginUtils.getUserId()));
+    }
+
+    @Operation(summary = "查询音乐自动生成任务运行记录")
+    @GetMapping("/auto-gen-tasks/{id}/runs")
+    public R<List<MusicAutoGenTaskRunResponse>> listAutoGenTaskRuns(@PathVariable Long id) {
+        requireMusicPermission();
+        return R.ok(musicAutoGenTaskService.listRuns(id, LoginUtils.getUserId()));
+    }
+
+    @Operation(summary = "删除音乐自动生成任务")
+    @DeleteMapping("/auto-gen-tasks/{id}")
+    public R<Void> deleteAutoGenTask(@PathVariable Long id) {
+        requireMusicPermission();
+        musicAutoGenTaskService.delete(id, LoginUtils.getUserId());
         return R.ok();
     }
 

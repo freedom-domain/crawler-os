@@ -14,8 +14,8 @@ import java.util.regex.Pattern;
  * 估算口径（保守）：
  * - 剥离段落标记（[前奏]、[副歌] 等方括号标记）与空白后按字符计数；
  * - 下限（完整演唱）：每秒 2.0 字 + 每个段落标记 8 秒编曲开销；
- * - 自然时长（常规整曲口径）：每秒 1.0 字 + 每个段落标记 6 秒编曲开销；
- * - 上限均不超过生成表单时长上限 600 秒。
+ * - 自然时长（常规整曲口径）：每秒 1.0 字 + 每个段落标记 6 秒编曲开销。
+ * 估算值不做时长上限截断（生成时长不设上限），长歌词按实际篇幅估算。
  */
 final class MusicDurationEstimator {
 
@@ -27,8 +27,6 @@ final class MusicDurationEstimator {
     private static final double NATURAL_CHARS_PER_SEC = 1.0;
     /** 自然时长的每段落标记编曲开销秒数 */
     private static final int NATURAL_SECTION_OVERHEAD_SEC = 6;
-    /** 时长上限（秒），与 MusicGenerationService.MAX_DURATION_SEC 保持一致 */
-    private static final int MAX_DURATION_SEC = 600;
 
     private static final Pattern SECTION_MARKER = Pattern.compile("\\[[^\\]]*\\]");
     private static final Pattern WHITESPACE = Pattern.compile("\\s");
@@ -63,11 +61,11 @@ final class MusicDurationEstimator {
     static int estimateMinSec(String lyrics) {
         LyricsStats stats = parse(lyrics);
         if (stats.chars() == 0) {
-            return Math.min(stats.sections() * FLOOR_SECTION_OVERHEAD_SEC, MAX_DURATION_SEC);
+            return stats.sections() * FLOOR_SECTION_OVERHEAD_SEC;
         }
         int estimated = (int) Math.ceil(stats.chars() / FLOOR_CHARS_PER_SEC)
                 + stats.sections() * FLOOR_SECTION_OVERHEAD_SEC;
-        return Math.min(estimated, MAX_DURATION_SEC);
+        return estimated;
     }
 
     /**
@@ -77,23 +75,23 @@ final class MusicDurationEstimator {
     static int estimateNaturalSec(String lyrics) {
         LyricsStats stats = parse(lyrics);
         if (stats.chars() == 0) {
-            return Math.min(stats.sections() * NATURAL_SECTION_OVERHEAD_SEC, MAX_DURATION_SEC);
+            return stats.sections() * NATURAL_SECTION_OVERHEAD_SEC;
         }
         int estimated = (int) Math.ceil(stats.chars() / NATURAL_CHARS_PER_SEC)
                 + stats.sections() * NATURAL_SECTION_OVERHEAD_SEC;
-        return Math.min(estimated, MAX_DURATION_SEC);
+        return estimated;
     }
 
     /**
      * 推荐时长区间钳制：不低于歌词完整性下限（防截断），不高于歌词自然时长上限（防重复填充），
-     * 上限不低于下限；钳制到 [1, 600]。纯音乐（无歌词且无标记）无区间约束，仅钳制到时长范围。
+     * 上限不低于下限；仅设 1 秒下限，不设上限。纯音乐（无歌词且无标记）无区间约束，仅保证下限。
      * 输入为 null 时原样返回 null。
      */
     static Integer clampToLyricsRange(Integer seconds, String lyrics) {
         if (seconds == null) return null;
         LyricsStats stats = parse(lyrics);
         if (stats.chars() == 0 && stats.sections() == 0) {
-            return Math.min(Math.max(seconds, 1), MAX_DURATION_SEC);
+            return Math.max(seconds, 1);
         }
         int floor = Math.max(estimateMinSec(lyrics), 1);
         int upper = Math.max(Math.max(estimateNaturalSec(lyrics), floor), 1);

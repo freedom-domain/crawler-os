@@ -31,8 +31,8 @@ class MusicDurationEstimatorTest {
         assertEquals(100, MusicDurationEstimator.estimateMinSec("字".repeat(100) + " " + "词".repeat(100)));
         // 仅有标记的器乐段落开销
         assertEquals(16, MusicDurationEstimator.estimateMinSec("[前奏]\n[尾奏]"));
-        // 2000 字 → 1000 秒 + 标记 → 截断到 600 秒上限
-        assertEquals(600, MusicDurationEstimator.estimateMinSec("字".repeat(2000)));
+        // 2000 字 → ceil(2000 / 2.0) = 1000 秒（时长不设上限，长歌词按实际篇幅估算）
+        assertEquals(1000, MusicDurationEstimator.estimateMinSec("字".repeat(2000)));
     }
 
     @Test
@@ -44,8 +44,8 @@ class MusicDurationEstimatorTest {
                 "[前奏]\n" + "字".repeat(200) + "\n[主歌]\n[副歌]\n[Bridge]\n[尾奏]"));
         // 仅有标记的器乐段落开销
         assertEquals(12, MusicDurationEstimator.estimateNaturalSec("[前奏]\n[尾奏]"));
-        // 超长歌词截断到上限
-        assertEquals(600, MusicDurationEstimator.estimateNaturalSec("字".repeat(2000)));
+        // 超长歌词不再截断：2000 字 → 2000 / 1.0 = 2000 秒
+        assertEquals(2000, MusicDurationEstimator.estimateNaturalSec("字".repeat(2000)));
     }
 
     @Test
@@ -67,11 +67,11 @@ class MusicDurationEstimatorTest {
     }
 
     @Test
-    void clampPureMusicOnlyClampsToFormRange() {
-        // 纯音乐无歌词完整性/重复约束，仅钳制到表单时长范围
+    void clampPureMusicOnlyHasFloor() {
+        // 纯音乐无歌词完整性/重复约束，仅保证 1 秒下限，不设上限
         assertEquals(50, MusicDurationEstimator.clampToLyricsRange(50, ""));
         assertEquals(1, MusicDurationEstimator.clampToLyricsRange(0, ""));
-        assertEquals(600, MusicDurationEstimator.clampToLyricsRange(9999, ""));
+        assertEquals(9999, MusicDurationEstimator.clampToLyricsRange(9999, ""));
         assertEquals(300, MusicDurationEstimator.clampToLyricsRange(300, null));
     }
 

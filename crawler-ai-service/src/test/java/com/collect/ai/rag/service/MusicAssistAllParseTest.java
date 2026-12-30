@@ -81,14 +81,16 @@ class MusicAssistAllParseTest {
     }
 
     @Test
-    void lenientExtractsDurationWithUnitTextAndClamps() {
+    void lenientExtractsDurationWithUnitTextAndFloors() {
         MusicAssistAllResponse result = RagService.extractAssistAllFieldsLeniently(
                 "{\"name\":\"x\",\"duration\":\"180秒\"}");
         assertNotNull(result);
         assertEquals(180, result.getDurationSec());
 
-        assertEquals(600, RagService.extractAssistAllFieldsLeniently(
+        // 时长不设上限：大数值原样保留
+        assertEquals(9999, RagService.extractAssistAllFieldsLeniently(
                 "{\"name\":\"x\",\"duration\":9999}").getDurationSec());
+        // 仅保证 1 秒下限
         assertEquals(1, RagService.extractAssistAllFieldsLeniently(
                 "{\"name\":\"x\",\"duration\":0}").getDurationSec());
     }

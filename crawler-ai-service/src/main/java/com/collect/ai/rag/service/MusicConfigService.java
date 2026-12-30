@@ -14,7 +14,7 @@ import java.time.LocalDateTime;
 
 /**
  * 音乐生成接口配置：AI 辅助 Token 预算数据库持久化（单行）。
- * 服务地址/模型名称/API Key 由协议档案管理（ai_music_protocol，见 MusicProtocolService）；
+ * 服务地址/模型名称/API Key 与生成参数默认值由协议档案管理（ai_music_protocol，见 MusicProtocolService）；
  * 启动时加载并应用到 MusicProperties（无记录时按 application.yml/环境变量初始化）；
  * 更新时先应用运行时属性再落库，落库失败回滚运行时属性，保持两者一致。
  */
@@ -54,7 +54,7 @@ public class MusicConfigService {
     public MusicConfigResponse getConfig() {
         AiMusicConfig config = requireConfig();
         MusicConfigResponse response = new MusicConfigResponse();
-        // NULL 按 MusicProperties 默认值返回（1000/1500/3000/8000/1000）
+        // NULL 按 MusicProperties 默认值返回（Token 预算 1000/1500/3000/8000/1000）
         response.setMusicAssistNameTokens(config.getMusicAssistNameTokens() == null
                 ? properties.getMusicAssistNameTokens() : config.getMusicAssistNameTokens());
         response.setMusicAssistDescriptionTokens(config.getMusicAssistDescriptionTokens() == null
@@ -125,9 +125,9 @@ public class MusicConfigService {
         return config;
     }
 
-    /** 将数据库配置应用到运行时 MusicProperties（生成请求每次读取该 Bean，保存即生效）。 */
+    /** 将数据库配置应用到运行时 MusicProperties（AI 辅助生成每次读取该 Bean，保存即生效）。 */
     private void apply(AiMusicConfig config) {
-        // NULL 保持 MusicProperties 默认值（1000/1500/3000/8000/1000）
+        // NULL 保持 MusicProperties 默认值（Token 预算 1000/1500/3000/8000/1000）
         if (config.getMusicAssistNameTokens() != null) {
             properties.setMusicAssistNameTokens(config.getMusicAssistNameTokens());
         }

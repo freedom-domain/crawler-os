@@ -180,7 +180,7 @@ export const musicAssistAll = (data: {
   lyrics?: string
   chatModelId?: string
 }) => request.post('/ai/music/assist-all', data)
-/** AI 单独推荐歌曲时长：按名称/风格描述/歌词上下文推荐秒数（后端钳制 1-600） */
+/** AI 单独推荐歌曲时长：按名称/风格描述/歌词上下文推荐秒数（仅 1 秒下限，时长不设上限） */
 export const musicAssistDuration = (data: {
   name?: string
   prompt?: string
@@ -200,6 +200,45 @@ export const deleteMusicHistoryBatch = (ids: (string | number)[]) =>
 export const getMusicConfig = () => request.get('/ai/music/config')
 export const updateMusicConfig = (data: Record<string, unknown>) => request.put('/ai/music/config', data)
 
+// 音乐自动生成任务：按配置（间隔/风格描述/时长/语言/协议）周期性自动排队生成音乐，生成记录归属当前用户
+export const musicAutoGenTasks = () => request.get('/ai/music/auto-gen-tasks')
+export const createMusicAutoGenTask = (data: {
+  name?: string
+  chatModelId?: string
+  theme?: string
+  mood?: string
+  style?: string
+  instrument?: string
+  prompt?: string
+  durationSec?: number
+  language?: string
+  protocolId?: number
+  intervalMin: number
+  enabled?: boolean
+}) => request.post('/ai/music/auto-gen-tasks', data)
+export const updateMusicAutoGenTask = (id: number, data: {
+  name?: string
+  chatModelId?: string
+  theme?: string
+  mood?: string
+  style?: string
+  instrument?: string
+  prompt?: string
+  durationSec?: number
+  language?: string
+  protocolId?: number
+  intervalMin: number
+  enabled?: boolean
+}) => request.put(`/ai/music/auto-gen-tasks/${id}`, data)
+export const toggleMusicAutoGenTask = (id: number, enabled: boolean) =>
+  request.put(`/ai/music/auto-gen-tasks/${id}/toggle`, null, { params: { enabled } })
+/** 立即运行：手动触发一次（异步执行：AI 创作与生成在后台进行，请求立即返回） */
+export const runMusicAutoGenTaskNow = (id: number) =>
+  request.post(`/ai/music/auto-gen-tasks/${id}/run`)
+export const deleteMusicAutoGenTask = (id: number) => request.delete(`/ai/music/auto-gen-tasks/${id}`)
+/** 运行记录：该任务每次运行（定时/立即）快照的全部参数与结果 */
+export const musicAutoGenTaskRuns = (id: number) => request.get(`/ai/music/auto-gen-tasks/${id}/runs`)
+
 /** 音乐生成模型（协议档案）：服务地址与默认 API Key 来自所选供应商，生成表单按此选择 */
 export const musicProtocols = () => request.get('/ai/music/protocols')
 export const createMusicProtocol = (data: {
@@ -211,6 +250,18 @@ export const createMusicProtocol = (data: {
   clearApiKey?: boolean
   sortOrder?: number
   enabled?: boolean
+  /** true=设为默认音乐生成模型（全局唯一，替换当前默认） */
+  defaultModel?: boolean
+  /** 生成参数默认（可空=按全局默认 200/600/15/ab3/2/auto 生效） */
+  defaultDurationSec?: number
+  maxDurationSec?: number
+  minDurationSec?: number
+  defaultSteps?: number
+  defaultSamplerMode?: string
+  defaultLoopDepth?: number
+  defaultLanguage?: string
+  /** 音频格式：mp3/wav，仅 ACE-Step 1.5 生效（可空=不修改） */
+  audioFormat?: string
 }) => request.post('/ai/music/protocols', data)
 export const updateMusicProtocol = (id: number, data: {
   name: string
@@ -221,6 +272,18 @@ export const updateMusicProtocol = (id: number, data: {
   clearApiKey?: boolean
   sortOrder?: number
   enabled?: boolean
+  /** true=设为默认音乐生成模型（全局唯一，替换当前默认） */
+  defaultModel?: boolean
+  /** 生成参数默认（可空=不修改） */
+  defaultDurationSec?: number
+  maxDurationSec?: number
+  minDurationSec?: number
+  defaultSteps?: number
+  defaultSamplerMode?: string
+  defaultLoopDepth?: number
+  defaultLanguage?: string
+  /** 音频格式：mp3/wav，仅 ACE-Step 1.5 生效（可空=不修改） */
+  audioFormat?: string
 }) => request.put(`/ai/music/protocols/${id}`, data)
 export const deleteMusicProtocol = (id: number) => request.delete(`/ai/music/protocols/${id}`)
 export const getAsrModels = () => request.get('/ai/rag/asr-models')

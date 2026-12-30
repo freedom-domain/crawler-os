@@ -1,6 +1,6 @@
 <template>
   <div v-loading="loading" class="music-config-panel">
-    <p class="config-hint">配置音乐 AI 辅助生成的 Token 预算，保存后立即生效；音乐生成模型（供应商、服务地址、模型与 API Key）在模型管理页「音乐生成」标签维护。</p>
+    <p class="config-hint">配置音乐 AI 辅助生成的 Token 预算，保存后立即生效；音乐生成模型（供应商、服务地址、模型、API Key 与生成参数默认值）在模型管理页「音乐生成」标签维护。</p>
 
     <el-form label-position="top" class="music-config-form" @submit.prevent>
       <el-divider content-position="left">AI 辅助 Token 预算</el-divider>

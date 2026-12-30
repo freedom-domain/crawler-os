@@ -34,6 +34,7 @@
           <span v-if="!loading && !error">格式 {{ String(track.audioFormat || 'wav').toUpperCase() }}</span>
         </template>
         <span v-else>共 {{ playlist.length }} 首，点击播放从列表首曲开始</span>
+        <span v-if="remotePlaying" class="remote-hint">正在其他窗口播放</span>
       </div>
     </div>
     <div class="player-controls">
@@ -229,6 +230,8 @@ const error = ref('')
 const currentTime = ref(0)
 const duration = ref(0)
 const pendingPlay = ref(false)
+/** 当前 pendingPlay 是否为「刷新/新标签恢复」的自动续播：决定 onLoadedMetadata 是否跟随探测结果续播 */
+const pendingPlayIsRestore = ref(false)
 const volume = ref(loadVolume())
 
 function loadVolume() {
@@ -322,8 +325,8 @@ const onFirstGesture = () => {
   if (!pendingGestureResume) return
   pendingGestureResume = false
   const audio = audioRef.value
-  // 用户首次交互：仍暂停且无错误时，从续播位置继续播放
-  if (audio && props.track && audio.paused && !error.value) {
+  // 用户首次交互：仍是主动标签、仍暂停且无错误时，从续播位置继续播放（已让位给其他标签则不续播）
+  if (audio && props.track && audio.paused && !error.value && isPrimary.value) {
     audio.play().catch(() => {})
   }
 }
@@ -334,6 +337,105 @@ const enableGestureResume = () => {
   GESTURE_EVENTS.forEach(ev =>
     document.addEventListener(ev, onFirstGesture, { capture: true })
   )
+}
+
+/* ------------------------------ 跨标签单例协调 ------------------------------
+ * 多个浏览器标签是各自独立的 JS 上下文（各有 <audio>），若各播各的会出现「每个标签都在放歌」。
+ * 用 BroadcastChannel 协调出一个「主动播放标签」：只有它出声；其余标签检测到别处在播放时自动让位暂停。
+ * 新标签加载并按持久化状态续播前会先探测：存在活动标签就让位，不再重复播放。
+ */
+const TAB_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+/** 本标签是否为主动播放标签：唯一允许出声的一方 */
+const isPrimary = ref(false)
+/** 其他标签正在播放：本标签已让位（本地不出声），用于提示展示 */
+const remotePlaying = ref(false)
+let playerChannel: BroadcastChannel | null = null
+
+type PlayerMessage =
+  | { t: 'play'; id: string; track: MusicPlayerTrack | null }
+  | { t: 'stop'; id: string }
+  | { t: 'probe'; id: string }
+
+const postPlayerMessage = (msg: PlayerMessage) => {
+  try {
+    playerChannel?.postMessage(msg)
+  } catch {
+    // 通道已关闭等发送失败忽略
+  }
+}
+
+/** 认领主动播放权（本标签即将出声前调用） */
+const claimPlayback = () => {
+  isPrimary.value = true
+  remotePlaying.value = false
+}
+
+/** 让位主动播放权：暂停本地音频，声音由另一标签产生 */
+const yieldPlayback = () => {
+  isPrimary.value = false
+  remotePlaying.value = true
+  const audio = audioRef.value
+  if (audio && !audio.paused) audio.pause()
+  playing.value = false
+}
+
+/** 广播「已停止播放」：主动标签暂停/播完/关闭时调用，清除其他标签的让位提示 */
+const broadcastStopped = () => {
+  if (isPrimary.value) postPlayerMessage({ t: 'stop', id: TAB_ID })
+}
+
+/* -- 刷新/新标签续播探测：短暂等待其他活动标签应答，无应答才接管续播 -- */
+let restoreProbeTimer: ReturnType<typeof setTimeout> | null = null
+let restoreProbing = false
+let restoreAudioReady = false
+
+const finishRestoreProbe = (claim: boolean) => {
+  if (restoreProbeTimer) {
+    clearTimeout(restoreProbeTimer)
+    restoreProbeTimer = null
+  }
+  if (!restoreProbing) return
+  restoreProbing = false
+  if (claim) {
+    claimPlayback()
+    if (restoreAudioReady) {
+      restoreAudioReady = false
+      const audio = audioRef.value
+      if (audio && props.track) audio.play().catch(() => enableGestureResume())
+    }
+  } else {
+    isPrimary.value = false
+    remotePlaying.value = true
+    restoreAudioReady = false
+  }
+}
+
+const startRestoreProbe = () => {
+  restoreProbing = true
+  postPlayerMessage({ t: 'probe', id: TAB_ID })
+  if (restoreProbeTimer) clearTimeout(restoreProbeTimer)
+  restoreProbeTimer = setTimeout(() => {
+    restoreProbeTimer = null
+    // 超时无活动播放方应答：本标签接管续播
+    finishRestoreProbe(true)
+  }, 250)
+}
+
+const onPlayerMessage = (event: MessageEvent) => {
+  const msg = event.data as PlayerMessage | null
+  if (!msg || typeof msg !== 'object' || !('t' in msg) || msg.id === TAB_ID) return
+  if (msg.t === 'play') {
+    // 其他标签在播放：本标签让位（若正在探测续播则放弃接管）
+    finishRestoreProbe(false)
+    yieldPlayback()
+  } else if (msg.t === 'stop') {
+    remotePlaying.value = false
+  } else if (msg.t === 'probe') {
+    // 新标签探测当前活动播放方：本标签正在播放则应答宣示
+    if (isPrimary.value && playing.value) {
+      postPlayerMessage({ t: 'play', id: TAB_ID, track: props.track })
+    }
+  }
 }
 
 function loadCollapsed() {
@@ -538,6 +640,8 @@ const togglePlay = () => {
   const audio = audioRef.value
   if (!audio || !audioUrl.value) return
   if (audio.paused) {
+    // 本标签主动播放：先认领主动权（若正让位给其他标签，此处接管）
+    claimPlayback()
     audio.play().catch(() => {})
   } else {
     audio.pause()
@@ -560,6 +664,7 @@ const restart = () => {
   const audio = audioRef.value
   if (!audio || !audioUrl.value) return
   audio.currentTime = 0
+  claimPlayback()
   audio.play().catch(() => {})
 }
 
@@ -593,14 +698,27 @@ const onLoadedMetadata = () => {
   resumePosition = 0
   if (pendingPlay.value) {
     pendingPlay.value = false
-    // 浏览器可能拦截无手势的自动播放：被拦截时等待用户首次交互再续播
-    audio.play().catch(() => enableGestureResume())
+    if (pendingPlayIsRestore.value) {
+      // 刷新/新标签恢复：仅当探测认领到主动权才续播；已让位或探测未决则暂不播放
+      if (restoreProbing) {
+        restoreAudioReady = true // 音频已就绪，等探测结果
+      } else if (isPrimary.value) {
+        audio.play().catch(() => enableGestureResume())
+      }
+    } else {
+      // 用户点歌/列表切歌：认领主动权并播放
+      claimPlayback()
+      // 浏览器可能拦截无手势的自动播放：被拦截时等待用户首次交互再续播
+      audio.play().catch(() => enableGestureResume())
+    }
   }
 }
 
 /** 播放时保存播放状态；刷新后据此自动续播 */
 const onPlay = () => {
   playing.value = true
+  // 主动标签在音频真正开始时广播：其他标签收到后让位
+  if (isPrimary.value) postPlayerMessage({ t: 'play', id: TAB_ID, track: props.track })
   if (props.track) {
     persistCurrent(props.track, currentTime.value, true)
   }
@@ -609,6 +727,8 @@ const onPlay = () => {
 /** 暂停时保存播放位置与暂停状态，供刷新后恢复 */
 const onPause = () => {
   playing.value = false
+  // 主动标签暂停：广播停止，清除其他标签的让位提示（让位方 isPrimary 已为 false，不会误播）
+  broadcastStopped()
   if (props.track) {
     persistCurrent(props.track, currentTime.value, false)
   }
@@ -629,15 +749,22 @@ const onEnded = () => {
   }
 
   const index = playlist.value.findIndex(item => String(item.id) === String(current.id))
-  if (index < 0) return
+  if (index < 0) {
+    broadcastStopped()
+    return
+  }
   if (index < playlist.value.length - 1) {
     // 还有下一首：顺序播放 / 列表循环都直接切下一首
     emit('track-change', playlist.value[index + 1])
-  } else if (playMode.value === 'listLoop') {
+    return
+  }
+  if (playMode.value === 'listLoop') {
     // 列表循环：末曲回到首曲
     emit('track-change', playlist.value[0])
+    return
   }
   // 顺序播放：末曲播完即停止
+  broadcastStopped()
 }
 
 const onAudioError = () => {
@@ -758,6 +885,7 @@ watch(() => props.track, (track, prevTrack) => {
   const autoPlay = isRestore ? (restoreAutoPlay as boolean) : true
   restoreAutoPlay = null
   pendingPlay.value = !!track && autoPlay
+  pendingPlayIsRestore.value = !!track && autoPlay && isRestore
   loadTrack(track)
   if (track) {
     // 播放即入列（静默去重）：保证自动切歌与播放列表连续
@@ -776,14 +904,27 @@ const onBeforeUnload = () => {
   }
 }
 
+/** 页面隐藏/关闭：广播停止，清除其他标签「正在其他窗口播放」提示 */
+const onPageHideBroadcast = () => {
+  broadcastStopped()
+}
+
 onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
   // 注册播放器方法到全局 store，页面（如音乐生成）通过 store 调用播放/播放列表操作
   musicPlayerStore.registerControls({ restart, addToPlaylist, removeFromPlaylist })
+  // 跨标签单例：建立 BroadcastChannel 监听其他标签的播放协调；页面隐藏/关闭前通知其他标签
+  if (typeof BroadcastChannel !== 'undefined') {
+    playerChannel = new BroadcastChannel('crawler-music-player')
+    playerChannel.addEventListener('message', onPlayerMessage)
+    window.addEventListener('pagehide', onPageHideBroadcast)
+  }
   // 刷新恢复：把上次的当前曲目交回父页面同步选中状态，播放器随之加载并按原播放状态续播
   if (persistedCurrent) {
     resumePosition = persistedCurrent.position
     restoreAutoPlay = persistedCurrent.playing
+    // 自动续播前先探测其他活动标签：存在则让位，避免多标签重复播放
+    if (persistedCurrent.playing) startRestoreProbe()
     emit('track-change', persistedCurrent.track)
   }
 })
@@ -791,9 +932,18 @@ onMounted(() => {
 onBeforeUnmount(() => {
   audioRef.value?.pause()
   window.removeEventListener('beforeunload', onBeforeUnload)
+  window.removeEventListener('pagehide', onPageHideBroadcast)
   stopGestureResume()
   musicPlayerStore.registerControls(null)
   musicPlayerStore.setPlaying(false)
+  // 跨标签单例：卸载前通知其他标签（清除「正在其他窗口播放」提示）并释放通道
+  broadcastStopped()
+  if (restoreProbeTimer) clearTimeout(restoreProbeTimer)
+  if (playerChannel) {
+    playerChannel.removeEventListener('message', onPlayerMessage)
+    playerChannel.close()
+    playerChannel = null
+  }
   if (props.track) {
     persistCurrent(props.track, currentTime.value, playing.value)
   }
@@ -879,6 +1029,10 @@ onBeforeUnmount(() => {
   margin-top: 2px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+
+.remote-hint {
+  color: var(--el-color-primary);
 }
 
 .player-controls {

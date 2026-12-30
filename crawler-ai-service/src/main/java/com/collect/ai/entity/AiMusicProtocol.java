@@ -39,6 +39,26 @@ public class AiMusicProtocol {
     /** 启用：1=启用 0=停用 */
     private Integer enabled;
 
+    /** 默认模型：1=默认（生成表单默认选中，全局唯一） */
+    private Integer isDefault;
+
+    /** 生成参数默认：时长（秒），NULL 按 MusicProperties 全局默认 */
+    private Integer defaultDurationSec;
+    /** 生成参数：时长上限（秒），与模型单次生成上限一致，NULL 按 MusicProperties 全局默认 */
+    private Integer maxDurationSec;
+    /** 生成参数：时长下限（秒），NULL 按 MusicProperties 全局默认 */
+    private Integer minDurationSec;
+    /** 生成参数默认：推理步数 */
+    private Integer defaultSteps;
+    /** 生成参数默认：采样器模式（ace 旧版协议专有参数） */
+    private String defaultSamplerMode;
+    /** 生成参数默认：循环深度（ace 旧版协议专有参数） */
+    private Integer defaultLoopDepth;
+    /** 生成参数默认：歌词语言 */
+    private String defaultLanguage;
+    /** 音频格式：mp3/wav，仅 ACE-Step 1.5 协议生效，NULL 按默认 mp3 */
+    private String audioFormat;
+
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 }

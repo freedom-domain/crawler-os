@@ -7,6 +7,7 @@
           <div class="card-header-actions">
             <!-- 接口配置仅管理员可见：后端 GET/PUT /ai/music/config 为管理员接口 -->
             <el-button v-if="isAdmin" :icon="Setting" @click="musicConfigDrawerVisible = true">接口配置</el-button>
+            <el-button :icon="Timer" @click="openAutoGenDrawer">自动生成</el-button>
             <el-button type="primary" :icon="Headset" @click="openConfigDrawer">新建生成</el-button>
           </div>
         </div>
@@ -66,6 +67,12 @@
           <el-table-column prop="modelName" label="模型" width="140" show-overflow-tooltip resizable />
           <el-table-column prop="durationSec" label="时长" width="80" align="center" resizable>
             <template #default="{ row }">{{ row.durationSec }}s</template>
+          </el-table-column>
+          <el-table-column prop="audioFormat" label="格式" width="80" align="center" resizable>
+            <template #default="{ row }">{{ isPendingStatus(row.status) ? '—' : String(row.audioFormat || 'wav').toUpperCase() }}</template>
+          </el-table-column>
+          <el-table-column prop="language" label="语言" width="90" align="center" resizable>
+            <template #default="{ row }">{{ formatLanguage(row.language) }}</template>
           </el-table-column>
           <el-table-column prop="elapsedMs" label="耗时" width="110" align="center">
             <template #default="{ row }">{{ row.elapsedMs ? formatElapsed(row.elapsedMs) : '—' }}</template>
@@ -153,7 +160,7 @@
           <el-descriptions-item label="推理步数">{{ detailRecord.steps }}</el-descriptions-item>
           <el-descriptions-item label="采样器模式">{{ detailRecord.samplerMode || '—' }}</el-descriptions-item>
           <el-descriptions-item label="循环深度">{{ detailRecord.loopDepth }}</el-descriptions-item>
-          <el-descriptions-item label="语言">{{ detailRecord.language || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="语言">{{ formatLanguage(detailRecord.language) }}</el-descriptions-item>
         </el-descriptions>
         <div class="detail-section">
           <div class="detail-section-title">风格描述</div>
@@ -461,7 +468,7 @@
         <el-row :gutter="12">
           <el-col :span="12">
             <el-form-item label="时长（秒）">
-              <el-input-number v-model="durationSec" :min="1" :max="600" style="width: 100%" />
+              <el-input-number v-model="durationSec" :min="selectedProtocolMinDuration" :max="selectedProtocolMaxDuration" style="width: 100%" />
               <div class="ai-assist-row ai-assist-row--compact">
                 <el-button
                   link
@@ -478,43 +485,65 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="随机种子">
-              <el-input-number v-model="seed" :min="0" :max="2147483647" style="width: 100%" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-row :gutter="12">
-          <el-col :span="12">
-            <el-form-item label="推理步数">
-              <el-input-number v-model="steps" :min="1" :max="50" style="width: 100%" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="循环深度">
-              <el-input-number v-model="loopDepth" :min="1" :max="8" style="width: 100%" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-row :gutter="12">
-          <el-col :span="12">
-            <el-form-item label="采样器模式">
-              <el-input v-model="samplerMode" clearable maxlength="32" placeholder="默认 ab3" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="语言">
-              <el-input v-model="language" clearable maxlength="16" placeholder="默认 auto" />
+              <div class="seed-row">
+                <el-input-number v-model="seed" :min="0" :max="2147483647" :controls="false" class="seed-number" />
+                <el-button :icon="Refresh" circle title="重新随机种子" @click="seed = randomSeed()" />
+              </div>
             </el-form-item>
           </el-col>
         </el-row>
         <el-row :gutter="12">
           <el-col :span="12">
             <el-form-item label="接口协议">
-              <el-select v-model="selectedProtocolId" style="width: 100%" placeholder="请选择协议">
-                <el-option v-for="p in protocolOptions" :key="p.id" :label="p.name" :value="p.id" />
+              <el-select v-model="selectedProtocolId" style="width: 100%" placeholder="请选择协议" @change="applyProtocolParams(true)">
+                <el-option
+                  v-for="p in protocolOptions"
+                  :key="p.id"
+                  :label="p.defaultModel ? `${p.name}（默认）` : p.name"
+                  :value="p.id"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="语言">
+              <el-select
+                v-model="language"
+                filterable
+                allow-create
+                default-first-option
+                style="width: 100%"
+                placeholder="例如 auto / zh / en"
+                :disabled="selectedProtocolId == null"
+              >
+                <el-option label="自动 (auto)" value="auto" />
+                <el-option label="中文 (zh)" value="zh" />
+                <el-option label="英语 (en)" value="en" />
+                <el-option label="日语 (ja)" value="ja" />
+                <el-option label="韩语 (ko)" value="ko" />
+                <el-option label="粤语 (yue)" value="yue" />
               </el-select>
             </el-form-item>
           </el-col>
         </el-row>
+
+        <div class="model-params-readonly">
+          <span class="model-params-caption">生成参数随所选模型（只读）</span>
+          <div class="model-params-grid">
+            <div class="model-param-item">
+              <span class="model-param-label">推理步数</span>
+              <span class="model-param-value">{{ steps }}</span>
+            </div>
+            <div v-if="selectedProtocolSupportsLegacyParams" class="model-param-item">
+              <span class="model-param-label">循环深度</span>
+              <span class="model-param-value">{{ loopDepth }}</span>
+            </div>
+            <div v-if="selectedProtocolSupportsLegacyParams" class="model-param-item">
+              <span class="model-param-label">采样器模式</span>
+              <span class="model-param-value">{{ samplerMode || '—' }}</span>
+            </div>
+          </div>
+        </div>
       </el-form>
 
       <template #footer>
@@ -536,27 +565,344 @@
     >
       <AiMusicConfig />
     </el-drawer>
+
+    <!-- 音乐自动生成任务抽屉（定时版 AI 一键生成）：任务到达生成间隔后由后端定时扫描触发「AI 创作 → 音乐生成」，结果归属当前用户 -->
+    <el-drawer
+      v-model="autoGenDrawerVisible"
+      title="音乐自动生成任务"
+      direction="rtl"
+      size="min(920px, 96vw)"
+    >
+      <div class="auto-gen-toolbar">
+        <span class="auto-gen-hint">任务到达生成间隔后，AI 据所选主题/情绪/风格/乐器自动创作并生成音乐（每次随机种子保证多样），结果出现在音乐列表</span>
+        <el-button type="primary" :icon="FolderAdd" @click="openAutoGenForm()">新建任务</el-button>
+      </div>
+      <el-table :data="autoGenTasks" v-loading="autoGenLoading" stripe border size="small">
+        <el-table-column label="名称" min-width="110" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.name || '未命名任务' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="70" align="center">
+          <template #default="{ row }">
+            <el-switch :model-value="row.enabled" @change="toggleAutoGenTask(row, $event)" />
+          </template>
+        </el-table-column>
+        <el-table-column label="间隔" width="86" align="center">
+          <template #default="{ row }">每 {{ row.intervalMin }} 分</template>
+        </el-table-column>
+        <el-table-column label="风格/主题" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }">{{ [row.style, row.theme, row.mood].map(formatCreativeValue).filter(Boolean).join(' / ') || row.prompt || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="上次触发" width="150">
+          <template #default="{ row }">{{ row.lastRunTime ? formatDateTime(row.lastRunTime) : '—' }}</template>
+        </el-table-column>
+        <el-table-column label="下次触发" width="150">
+          <template #default="{ row }">
+            {{ !row.enabled ? '已停用' : (row.nextRunTime ? formatDateTime(row.nextRunTime) : '到期即触发') }}
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="110" align="center" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" :loading="runningTaskId === row.id" @click="runAutoGenTaskNow(row)">立即运行</el-button>
+            <el-dropdown trigger="click" popper-class="music-row-operation-menu"
+              @command="(command: string) => handleAutoGenTaskCommand(command, row)">
+              <el-button link class="action-more-btn" title="更多操作"><el-icon><MoreFilled /></el-icon></el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="runs" :icon="Document">运行记录</el-dropdown-item>
+                  <el-dropdown-item command="edit" :icon="EditPen">编辑</el-dropdown-item>
+                  <el-dropdown-item command="delete" :icon="Delete" divided class="is-danger">删除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
+
+    <!-- 自动生成任务 新建/编辑 弹窗 -->
+    <el-dialog
+      v-model="autoGenFormVisible"
+      :title="autoGenEditingId == null ? '新建自动生成任务' : '编辑自动生成任务'"
+      width="min(560px, 94vw)"
+      append-to-body
+    >
+      <el-form :model="autoGenForm" label-width="96px">
+        <el-form-item label="任务名称">
+          <el-input v-model="autoGenForm.name" placeholder="可选，列表展示用" maxlength="128" />
+        </el-form-item>
+        <el-form-item label="AI 模型">
+          <el-select v-model="autoGenForm.chatModelId" placeholder="选择聊天模型（留空用系统默认）" clearable filterable style="width: 100%">
+            <el-option
+              v-for="model in chatModels"
+              :key="model.id"
+              :label="model.name + (model.defaultModel ? '（默认）' : '')"
+              :value="String(model.id)"
+            />
+          </el-select>
+          <div class="form-hint">用于 AI 一键生成创作歌词与风格描述</div>
+        </el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="歌曲主题">
+              <el-select v-model="autoGenForm.theme" filterable clearable placeholder="选择主题，或留空" style="width: 100%">
+                <el-option :value="CREATIVE_RANDOM" label="随机" />
+                <el-option-group v-for="group in MUSIC_THEME_GROUPS" :key="group.label" :label="group.label">
+                  <el-option v-for="t in group.styles" :key="t" :label="t" :value="t" />
+                </el-option-group>
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="歌曲情绪">
+              <el-select v-model="autoGenForm.mood" filterable clearable placeholder="选择情绪，或留空" style="width: 100%">
+                <el-option :value="CREATIVE_RANDOM" label="随机" />
+                <el-option-group v-for="group in MUSIC_MOOD_GROUPS" :key="group.label" :label="group.label">
+                  <el-option v-for="m in group.styles" :key="m" :label="m" :value="m" />
+                </el-option-group>
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="音乐风格">
+          <el-select v-model="autoGenForm.style" filterable clearable placeholder="选择音乐风格，或留空由描述决定" style="width: 100%">
+            <el-option :value="CREATIVE_RANDOM" label="随机" />
+            <el-option-group v-for="group in MUSIC_STYLE_GROUPS" :key="group.label" :label="group.label">
+              <el-option v-for="s in group.styles" :key="s" :label="s" :value="s" />
+            </el-option-group>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="乐器">
+          <el-select v-model="autoGenForm.instruments" multiple filterable clearable placeholder="选择主导乐器（可多选），或留空" style="width: 100%">
+            <el-option-group v-for="group in MUSIC_INSTRUMENT_GROUPS" :key="group.label" :label="group.label">
+              <el-option v-for="i in group.styles" :key="i" :label="i" :value="i" />
+            </el-option-group>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="风格描述">
+          <el-input v-model="autoGenForm.prompt" type="textarea" :rows="3" placeholder="可选：补充情绪、意境、乐器、节奏等细节（主题/情绪/风格/乐器/描述至少填一项）" maxlength="2000" />
+        </el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="时长（秒）">
+              <el-input-number v-model="autoGenForm.durationSec" :min="1" :max="600" controls-position="right" style="width: 100%" placeholder="空用 AI 推荐" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="生成间隔">
+              <el-input-number v-model="autoGenForm.intervalMin" :min="1" :max="10080" controls-position="right" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="语言">
+              <el-select v-model="autoGenForm.language" filterable allow-create default-first-option style="width: 100%" placeholder="例如 auto / zh / en">
+                <el-option label="自动 (auto)" value="auto" />
+                <el-option label="中文 (zh)" value="zh" />
+                <el-option label="英语 (en)" value="en" />
+                <el-option label="日语 (ja)" value="ja" />
+                <el-option label="韩语 (ko)" value="ko" />
+                <el-option label="粤语 (yue)" value="yue" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="接口协议">
+              <el-select v-model="autoGenForm.protocolId" style="width: 100%" placeholder="默认协议" clearable>
+                <el-option
+                  v-for="p in protocolOptions"
+                  :key="p.id"
+                  :label="p.defaultModel ? `${p.name}（默认）` : p.name"
+                  :value="p.id"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="启用">
+          <el-switch v-model="autoGenForm.enabled" />
+          <span class="auto-gen-unit">停用后不再自动触发</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="autoGenFormVisible = false">取消</el-button>
+        <el-button type="primary" :loading="autoGenSaving" @click="saveAutoGenTask">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 自动生成任务 运行记录弹窗：每次运行（定时/立即）快照的全部参数与结果 -->
+    <el-dialog
+      v-model="runRecordsVisible"
+      title="运行记录"
+      width="min(920px, 96vw)"
+      append-to-body
+    >
+      <div class="run-records-hint">每次运行快照当次全部参数与结果；「随机」选项记录解析后的实际值，点「详情」查看完整参数</div>
+      <el-table :data="runRecords" v-loading="runRecordsLoading" stripe border size="small">
+        <el-table-column label="运行时间" width="150">
+          <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
+        </el-table-column>
+        <el-table-column label="触发方式" width="80" align="center">
+          <template #default="{ row }">{{ row.triggerType === 'MANUAL' ? '立即运行' : '定时触发' }}</template>
+        </el-table-column>
+        <el-table-column label="结果" width="70" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.status === 'SUCCESS' ? 'success' : 'danger'" size="small">
+              {{ row.status === 'SUCCESS' ? '成功' : '失败' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="主题/情绪/风格" min-width="170" show-overflow-tooltip>
+          <template #default="{ row }">{{ [row.theme, row.mood, row.style].filter(Boolean).join(' / ') || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="AI 创作名称" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.aiName || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="70" align="center" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openRunDetail(row)">详情</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
+
+    <!-- 运行记录 详情抽屉：单次运行的全部参数快照 -->
+    <el-drawer v-model="runDetailVisible" title="运行详情" direction="rtl" size="min(640px, 94vw)" append-to-body>
+      <div class="run-detail">
+        <!-- 概览 -->
+        <div class="run-detail-meta">
+          <div class="run-detail-meta-item">
+            <span class="run-detail-meta-label">运行时间</span>
+            <span class="run-detail-meta-value">{{ formatDateTime(runDetail.createTime) }}</span>
+          </div>
+          <div class="run-detail-meta-item">
+            <span class="run-detail-meta-label">触发方式</span>
+            <span class="run-detail-meta-value">{{ runDetail.triggerType === 'MANUAL' ? '立即运行' : '定时触发' }}</span>
+          </div>
+          <div class="run-detail-meta-item">
+            <span class="run-detail-meta-label">结果</span>
+            <span class="run-detail-meta-value">
+              <el-tag :type="runDetail.status === 'SUCCESS' ? 'success' : 'danger'" size="small">
+                {{ runDetail.status === 'SUCCESS' ? '成功' : '失败' }}
+              </el-tag>
+            </span>
+          </div>
+          <div class="run-detail-meta-item">
+            <span class="run-detail-meta-label">随机种子</span>
+            <span class="run-detail-meta-value">{{ runDetail.seed != null ? runDetail.seed : '—' }}</span>
+          </div>
+        </div>
+
+        <!-- 失败原因 -->
+        <div v-if="runDetail.errorMessage" class="run-detail-error">
+          <div class="run-detail-error-label">失败原因</div>
+          <div class="run-detail-error-text">{{ runDetail.errorMessage }}</div>
+        </div>
+
+        <!-- 创作输入 -->
+        <div class="run-detail-section">
+          <div class="run-detail-section-title">创作输入</div>
+          <div class="run-detail-grid">
+            <div class="run-detail-field">
+              <span class="run-detail-label">主题</span>
+              <span class="run-detail-value">{{ runDetail.theme || '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">情绪</span>
+              <span class="run-detail-value">{{ runDetail.mood || '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">风格</span>
+              <span class="run-detail-value">{{ runDetail.style || '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">乐器</span>
+              <span class="run-detail-value">{{ runDetail.instrument || '—' }}</span>
+            </div>
+          </div>
+          <div class="run-detail-text">
+            <div class="run-detail-label">风格描述（输入）</div>
+            <div class="run-detail-text-body">{{ runDetail.prompt || '—' }}</div>
+          </div>
+        </div>
+
+        <!-- 生成配置 -->
+        <div class="run-detail-section">
+          <div class="run-detail-section-title">生成配置</div>
+          <div class="run-detail-grid">
+            <div class="run-detail-field">
+              <span class="run-detail-label">AI 模型</span>
+              <span class="run-detail-value">{{ runDetail.chatModelId != null ? `ID ${runDetail.chatModelId}` : '系统默认' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">接口协议</span>
+              <span class="run-detail-value">{{ runDetail.protocolId != null ? `ID ${runDetail.protocolId}` : '默认协议' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">任务时长</span>
+              <span class="run-detail-value">{{ runDetail.durationSec != null ? `${runDetail.durationSec} 秒` : '用 AI 推荐' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">AI 推荐时长</span>
+              <span class="run-detail-value">{{ runDetail.aiDurationSec != null ? `${runDetail.aiDurationSec} 秒` : '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">语言</span>
+              <span class="run-detail-value">{{ runDetail.language || '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">生成的音乐记录</span>
+              <span class="run-detail-value">{{ runDetail.generationId != null ? `ID ${runDetail.generationId}` : '—' }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- AI 创作结果 -->
+        <div class="run-detail-section">
+          <div class="run-detail-section-title">AI 创作结果</div>
+          <div class="run-detail-text">
+            <div class="run-detail-label">AI 创作名称</div>
+            <div class="run-detail-text-body">{{ runDetail.aiName || '—' }}</div>
+          </div>
+          <div class="run-detail-text">
+            <div class="run-detail-label">AI 风格描述</div>
+            <div class="run-detail-text-body">{{ runDetail.aiDescription || '—' }}</div>
+          </div>
+          <div class="run-detail-text">
+            <div class="run-detail-label">AI 歌词</div>
+            <pre class="run-detail-lyrics">{{ runDetail.aiLyrics || '（纯音乐）' }}</pre>
+          </div>
+        </div>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Close, CopyDocument, Delete, Download, Document, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search, Setting, VideoPlay } from '@element-plus/icons-vue'
+import { Close, CopyDocument, Delete, Download, Document, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search, Setting, Timer, VideoPlay } from '@element-plus/icons-vue'
 import {
+  createMusicAutoGenTask,
+  deleteMusicAutoGenTask,
   deleteMusicHistory,
   deleteMusicHistoryBatch,
   getChatModels,
   musicAssist,
   musicAssistAll,
   musicAssistDuration,
+  musicAutoGenTaskRuns,
+  musicAutoGenTasks,
   musicGenerate,
   musicProtocols,
   musicHistoryAudio,
   musicHistoryDetail,
   musicHistoryLyrics,
   musicHistoryPage,
-  renameMusicHistory
+  renameMusicHistory,
+  runMusicAutoGenTaskNow,
+  toggleMusicAutoGenTask,
+  updateMusicAutoGenTask
 } from '@/api'
 import AiMusicConfig from '@/views/AiMusicConfig.vue'
 import { useMusicPlayerStore } from '@/stores/musicPlayer'
@@ -578,9 +924,80 @@ const steps = ref(15)
 const samplerMode = ref('ab3')
 const loopDepth = ref(2)
 /** 协议档案选项（启用的）：生成表单下拉，值为档案 id */
-const protocolOptions = ref<{ id: number; name: string }[]>([])
+interface ProtocolParams {
+  defaultDurationSec?: number | null
+  maxDurationSec?: number | null
+  minDurationSec?: number | null
+  defaultSteps?: number | null
+  defaultSamplerMode?: string | null
+  defaultLoopDepth?: number | null
+  defaultLanguage?: string | null
+}
+
+const protocolOptions = ref<{ id: number; name: string; apiStyle: string; defaultModel: boolean; params: ProtocolParams }[]>([])
 const selectedProtocolId = ref<number | null>(null)
 const language = ref('auto')
+
+/** 生成参数内置默认（模型未配置时的全局兜底，与后端 MusicProperties 默认一致） */
+const BUILTIN_DEFAULTS = {
+  durationSec: 200,
+  maxDurationSec: 600,
+  minDurationSec: 1,
+  steps: 15,
+  samplerMode: 'ab3',
+  loopDepth: 2,
+  language: 'auto'
+}
+
+/** 当前所选模型的时长上限（时长输入框 :max） */
+const selectedProtocolMaxDuration = computed(() => {
+  const selected = protocolOptions.value.find((p) => p.id === selectedProtocolId.value)
+  return selected?.params.maxDurationSec ?? BUILTIN_DEFAULTS.maxDurationSec
+})
+
+/** 当前所选模型的时长下限（时长输入框 :min） */
+const selectedProtocolMinDuration = computed(() => {
+  const selected = protocolOptions.value.find((p) => p.id === selectedProtocolId.value)
+  return selected?.params.minDurationSec ?? BUILTIN_DEFAULTS.minDurationSec
+})
+
+/** 当前所选模型是否支持采样器模式/循环深度：仅 ACE music 旧版协议（ace）支持，ACE-Step 1.5 不发送这两个参数 */
+const selectedProtocolSupportsLegacyParams = computed(() => {
+  const selected = protocolOptions.value.find((p) => p.id === selectedProtocolId.value)
+  return selected?.apiStyle === 'ace'
+})
+
+/** 应用所选模型的生成参数：只读参数（步数/循环深度/采样器/语言）始终跟随模型。
+ *  时长为用户可调项：全新初始化（preserveDuration=false）按模型默认；
+ *  切换协议（preserveDuration=true）时若时长已有值且在新协议范围（下限~上限）内则保留，无值按模型默认，超出范围则收拢到范围内。
+ *  （「再次生成」以记录参数为准，不走本函数） */
+const applyProtocolParams = (preserveDuration = false) => {
+  const selected = protocolOptions.value.find((p) => p.id === selectedProtocolId.value)
+  const params = selected?.params
+  const maxDuration = selectedProtocolMaxDuration.value
+  const minDuration = selectedProtocolMinDuration.value
+  const modelDuration = Math.min(Math.max(params?.defaultDurationSec ?? BUILTIN_DEFAULTS.durationSec, minDuration), maxDuration)
+  if (preserveDuration) {
+    const current = durationSec.value
+    const hasValue = current != null && !Number.isNaN(current)
+    if (!hasValue) {
+      durationSec.value = modelDuration
+    } else if (current < minDuration || current > maxDuration) {
+      durationSec.value = Math.min(Math.max(current, minDuration), maxDuration)
+    }
+    // 已有值且在范围内：保持不变
+  } else {
+    durationSec.value = modelDuration
+  }
+  steps.value = params?.defaultSteps ?? BUILTIN_DEFAULTS.steps
+  samplerMode.value = params?.defaultSamplerMode || BUILTIN_DEFAULTS.samplerMode
+  loopDepth.value = params?.defaultLoopDepth ?? BUILTIN_DEFAULTS.loopDepth
+  language.value = params?.defaultLanguage || BUILTIN_DEFAULTS.language
+}
+
+/** 协议下拉默认选中：优先默认模型，无默认时取第一个启用档案 */
+const preferredProtocolId = () =>
+  (protocolOptions.value.find((p) => p.defaultModel) ?? protocolOptions.value[0])?.id ?? null
 
 /** 生成配置抽屉显隐：由「音乐列表」卡片右上角「新建生成」或历史记录「再次生成」触发 */
 const configDrawerVisible = ref(false)
@@ -591,13 +1008,9 @@ const openConfigDrawer = () => {
   style.value = ''
   prompt.value = ''
   lyrics.value = ''
-  durationSec.value = 200
   seed.value = randomSeed()
-  steps.value = 15
-  samplerMode.value = 'ab3'
-  loopDepth.value = 2
-  selectedProtocolId.value = protocolOptions.value[0]?.id ?? null
-  language.value = 'auto'
+  selectedProtocolId.value = preferredProtocolId()
+  applyProtocolParams()
   configDrawerVisible.value = true
 }
 
@@ -758,22 +1171,20 @@ const openDetail = (record: any) => {
   detailDialogVisible.value = true
 }
 
-/** 再次生成：用该记录的参数回填表单并重新随机种子（同种子会生成完全相同的音频）；打开生成配置抽屉，不自动提交，由用户调整后点击「开始生成」。 */
+/** 再次生成：用该记录的参数回填表单并回显原种子（同种子会生成完全相同的音频，便于复现）；打开生成配置抽屉，不自动提交，由用户调整后点击「开始生成」。 */
 const regenerate = (record: any) => {
-  const originalSeed = record.seed
   name.value = record.name || ''
   style.value = record.style || ''
   prompt.value = record.prompt || ''
   lyrics.value = record.lyrics || ''
-  durationSec.value = record.durationSec || 200
-  steps.value = record.steps || 15
-  samplerMode.value = record.samplerMode || 'ab3'
-  loopDepth.value = record.loopDepth || 2
-  language.value = record.language || 'auto'
-  const newSeed = randomSeed()
-  seed.value = newSeed
+  durationSec.value = record.durationSec || BUILTIN_DEFAULTS.durationSec
+  steps.value = record.steps || BUILTIN_DEFAULTS.steps
+  samplerMode.value = record.samplerMode || BUILTIN_DEFAULTS.samplerMode
+  loopDepth.value = record.loopDepth || BUILTIN_DEFAULTS.loopDepth
+  language.value = record.language || BUILTIN_DEFAULTS.language
+  // 回显该记录的原始种子；记录无种子时回退随机
+  seed.value = record.seed ?? randomSeed()
   configDrawerVisible.value = true
-  ElMessage.info(`已回填参数并重新随机种子：${newSeed}（原种子 ${originalSeed}），可调整后点击「开始生成」`)
 }
 
 const assistLoading = ref<'name' | 'description' | 'lyrics' | 'duration' | null>(null)
@@ -823,7 +1234,7 @@ const assistDuration = async () => {
       ElMessage.warning('AI 未返回有效时长，请重试')
       return
     }
-    durationSec.value = Math.min(Math.max(Math.round(seconds), 1), 600)
+    durationSec.value = Math.max(Math.round(seconds), 1)
     ElMessage.success(`AI 推荐时长：${durationSec.value} 秒`)
   } catch {
     // 请求拦截器已提示错误
@@ -972,7 +1383,7 @@ const applyAssistAll = () => {
   if (data.lyrics) lyrics.value = data.lyrics
   // 风格由一键生成回填：弹窗选定的风格随生成保存进记录（未选风格时保持表单现值）
   if (assistAllStyle.value) style.value = assistAllStyle.value
-  // 时长仅在 AI 返回合法值时覆盖（后端已钳制到表单允许的 1-600 秒范围）
+  // 时长仅在 AI 返回合法值时覆盖（后端仅保证 1 秒下限，时长不设上限）
   if (data.durationSec && data.durationSec > 0) durationSec.value = data.durationSec
   assistAllDialogVisible.value = false
   ElMessage.success('已应用到表单')
@@ -989,16 +1400,32 @@ const handleGeneratedTrack = (record: any) => {
   }
 }
 
-/** 加载启用的协议档案：生成表单下拉选项；默认选中第一个，已选项被删除/停用时也回退到第一个 */
+/** 加载启用的协议档案：生成表单下拉选项；默认选中默认模型（无默认时第一个），已选项被删除/停用时同样回退 */
 const loadProtocols = async () => {
   try {
     const res: any = await musicProtocols()
     protocolOptions.value = (res?.data || [])
       .filter((p: any) => p.enabled)
-      .map((p: any) => ({ id: Number(p.id), name: p.name }))
+      .map((p: any) => ({
+        id: Number(p.id),
+        name: p.name,
+        apiStyle: p.apiStyle || 'acestep15',
+        defaultModel: !!p.defaultModel,
+        params: {
+          defaultDurationSec: p.defaultDurationSec ?? null,
+          maxDurationSec: p.maxDurationSec ?? null,
+          minDurationSec: p.minDurationSec ?? null,
+          defaultSteps: p.defaultSteps ?? null,
+          defaultSamplerMode: p.defaultSamplerMode ?? null,
+          defaultLoopDepth: p.defaultLoopDepth ?? null,
+          defaultLanguage: p.defaultLanguage ?? null
+        }
+      }))
     if (selectedProtocolId.value == null
         || !protocolOptions.value.some((p) => p.id === selectedProtocolId.value)) {
-      selectedProtocolId.value = protocolOptions.value[0]?.id ?? null
+      selectedProtocolId.value = preferredProtocolId()
+      // 重新选中模型后同步其生成参数，保证「参数始终跟随所选模型」
+      applyProtocolParams()
     }
   } catch {
     // 请求拦截器已提示错误
@@ -1226,6 +1653,218 @@ const formatElapsed = (ms: any) => {
   if (seconds < 60) return `${seconds.toFixed(1)} 秒`
   const minutes = Math.floor(seconds / 60)
   return `${minutes} 分 ${Math.round(seconds - minutes * 60)} 秒`
+}
+
+/** 语言代码 → 可读名称：列表/详情展示用；未知代码（含自定义输入）原样显示 */
+const LANGUAGE_LABELS: Record<string, string> = {
+  auto: '自动',
+  zh: '中文',
+  en: '英语',
+  ja: '日语',
+  ko: '韩语',
+  yue: '粤语'
+}
+const formatLanguage = (lang?: string | null) => {
+  if (!lang || !lang.trim()) return '—'
+  const key = lang.trim().toLowerCase()
+  return LANGUAGE_LABELS[key] || lang.trim()
+}
+
+/* ------------------------------ 音乐自动生成任务 ------------------------------ */
+/** 「随机」选项哨兵值：主题/情绪/风格选此项时，任务触发时由后端从对应选项池随机挑选（与后端 MusicCreativeOptions.RANDOM 一致） */
+const CREATIVE_RANDOM = '__random__'
+/** 创作选项展示：哨兵值显示为「随机」 */
+const formatCreativeValue = (v?: string | null) => (!v ? '' : v === CREATIVE_RANDOM ? '随机' : v)
+/** 自动生成任务抽屉显隐、任务列表与加载态 */
+const autoGenDrawerVisible = ref(false)
+const autoGenTasks = ref<any[]>([])
+const autoGenLoading = ref(false)
+/** 新建/编辑弹窗：autoGenEditingId 为 null 表示新建，否则为编辑中的任务 id */
+const autoGenFormVisible = ref(false)
+const autoGenEditingId = ref<number | null>(null)
+const autoGenSaving = ref(false)
+const autoGenForm = ref({
+  name: '',
+  chatModelId: '',
+  theme: '',
+  mood: '',
+  style: '',
+  instruments: [] as string[],
+  prompt: '',
+  durationSec: undefined as number | undefined,
+  intervalMin: 60,
+  language: 'auto',
+  protocolId: undefined as number | undefined,
+  enabled: true
+})
+
+const openAutoGenDrawer = () => {
+  autoGenDrawerVisible.value = true
+  void loadAutoGenTasks()
+}
+
+const loadAutoGenTasks = async () => {
+  autoGenLoading.value = true
+  try {
+    const res: any = await musicAutoGenTasks()
+    autoGenTasks.value = Array.isArray(res?.data) ? res.data : []
+  } catch {
+    // 请求拦截器已提示错误
+  } finally {
+    autoGenLoading.value = false
+  }
+}
+
+const openAutoGenForm = (task?: any) => {
+  autoGenEditingId.value = task?.id ?? null
+  autoGenForm.value = task
+    ? {
+        name: task.name || '',
+        chatModelId: task.chatModelId != null ? String(task.chatModelId) : '',
+        theme: task.theme || '',
+        mood: task.mood || '',
+        style: task.style || '',
+        instruments: task.instrument ? task.instrument.split('、') : [],
+        prompt: task.prompt || '',
+        durationSec: task.durationSec ?? undefined,
+        intervalMin: task.intervalMin ?? 60,
+        language: task.language || 'auto',
+        protocolId: task.protocolId ?? undefined,
+        enabled: task.enabled !== false
+      }
+    : {
+        name: '',
+        chatModelId: '',
+        theme: '',
+        mood: '',
+        style: '',
+        instruments: [],
+        prompt: '',
+        durationSec: undefined,
+        intervalMin: 60,
+        language: 'auto',
+        protocolId: undefined,
+        enabled: true
+      }
+  autoGenFormVisible.value = true
+}
+
+const saveAutoGenTask = async () => {
+  const { theme, mood, style, instruments, prompt } = autoGenForm.value
+  // 与 AI 一键生成校验一致：主题/情绪/风格/乐器/风格描述至少其一
+  if (!theme.trim() && !mood.trim() && !style.trim() && !instruments.length && !prompt.trim()) {
+    ElMessage.warning('请选择主题/情绪/乐器/风格或输入风格描述')
+    return
+  }
+  autoGenSaving.value = true
+  try {
+    const payload = {
+      name: autoGenForm.value.name.trim() || undefined,
+      chatModelId: autoGenForm.value.chatModelId || undefined,
+      theme: theme.trim() || undefined,
+      mood: mood.trim() || undefined,
+      style: style.trim() || undefined,
+      instrument: instruments.length ? instruments.join('、') : undefined,
+      prompt: prompt.trim() || undefined,
+      durationSec: autoGenForm.value.durationSec,
+      language: autoGenForm.value.language.trim() || undefined,
+      protocolId: autoGenForm.value.protocolId,
+      intervalMin: autoGenForm.value.intervalMin ?? 60,
+      enabled: autoGenForm.value.enabled
+    }
+    if (autoGenEditingId.value == null) {
+      await createMusicAutoGenTask(payload)
+      ElMessage.success('自动生成任务已创建')
+    } else {
+      await updateMusicAutoGenTask(autoGenEditingId.value, payload)
+      ElMessage.success('自动生成任务已更新')
+    }
+    autoGenFormVisible.value = false
+    await loadAutoGenTasks()
+  } catch {
+    // 请求拦截器已提示错误
+  } finally {
+    autoGenSaving.value = false
+  }
+}
+
+const toggleAutoGenTask = async (task: any, enabled: unknown) => {
+  const newVal = !!enabled
+  const oldVal = task.enabled
+  task.enabled = newVal // 乐观更新：接口失败时回滚
+  try {
+    await toggleMusicAutoGenTask(task.id, newVal)
+    ElMessage.success(newVal ? '已启用' : '已停用')
+  } catch {
+    task.enabled = oldVal
+  }
+}
+
+/** 立即运行中的任务 id：按钮 loading + 防重复点击 */
+const runningTaskId = ref<number | null>(null)
+const runAutoGenTaskNow = async (task: any) => {
+  if (runningTaskId.value != null) return
+  runningTaskId.value = task.id
+  try {
+    await runMusicAutoGenTaskNow(task.id)
+    ElMessage.success('已触发：AI 正在后台创作并生成，结果见运行记录与音乐列表')
+    await loadAutoGenTasks()
+  } catch {
+    // 请求拦截器已提示错误
+  } finally {
+    runningTaskId.value = null
+  }
+}
+
+const removeAutoGenTask = async (task: any) => {
+  const ok = await confirm(`确定删除自动生成任务「${task.name || '未命名任务'}」吗？`, { danger: true })
+  if (!ok) return
+  try {
+    await deleteMusicAutoGenTask(task.id)
+    ElMessage.success('已删除')
+    await loadAutoGenTasks()
+  } catch {
+    // 请求拦截器已提示错误
+  }
+}
+
+/** 运行记录弹窗：展示某任务每次运行（定时/立即）的全部参数快照与结果 */
+const runRecordsVisible = ref(false)
+const runRecords = ref<any[]>([])
+const runRecordsLoading = ref(false)
+
+const openRunRecords = async (task: any) => {
+  runRecordsVisible.value = true
+  runRecordsLoading.value = true
+  runRecords.value = []
+  try {
+    const res: any = await musicAutoGenTaskRuns(task.id)
+    runRecords.value = Array.isArray(res?.data) ? res.data : []
+  } catch {
+    // 请求拦截器已提示错误
+  } finally {
+    runRecordsLoading.value = false
+  }
+}
+
+/** 运行详情抽屉：单次运行的全部参数快照 */
+const runDetailVisible = ref(false)
+const runDetail = ref<any>({})
+
+const openRunDetail = (row: any) => {
+  runDetail.value = row || {}
+  runDetailVisible.value = true
+}
+
+/** 任务操作下拉菜单命令分发（运行记录/编辑/删除） */
+const handleAutoGenTaskCommand = (command: string, task: any) => {
+  if (command === 'runs') {
+    openRunRecords(task)
+  } else if (command === 'edit') {
+    openAutoGenForm(task)
+  } else if (command === 'delete') {
+    removeAutoGenTask(task)
+  }
 }
 
 onMounted(async () => {
@@ -1533,4 +2172,48 @@ onUnmounted(() => {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--chrome-line);
 }
+
+.model-params-readonly {
+  margin-top: 4px;
+  padding: 12px 14px;
+  border: 1px dashed var(--chrome-line);
+  border-radius: 8px;
+}
+.model-params-caption {
+  display: block;
+  margin-bottom: 10px;
+  color: var(--ink-500);
+  font-size: 12px;
+}
+.model-params-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+}
+.model-param-item { display: flex; flex-direction: column; gap: 2px; }
+.model-param-label { color: var(--ink-500); font-size: 12px; }
+.model-param-value { color: var(--ink-900); font-size: 14px; font-weight: 500; }
+.seed-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+.seed-number { flex: 1; min-width: 0; }
+.auto-gen-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.auto-gen-hint { color: var(--ink-500); font-size: 12px; }
+.auto-gen-unit { margin-left: 8px; color: var(--ink-500); font-size: 12px; }
+.run-records-hint { color: var(--ink-500); font-size: 12px; margin-bottom: 12px; }
+.run-detail-meta { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 16px; padding: 14px 16px; background: var(--el-fill-color-light); border-radius: 8px; }
+.run-detail-meta-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.run-detail-meta-label { font-size: 12px; color: var(--ink-500); }
+.run-detail-meta-value { font-size: 14px; color: var(--ink-900); font-weight: 600; word-break: break-word; }
+.run-detail-error { margin-top: 14px; padding: 10px 14px; border-radius: 8px; background: var(--el-color-danger-light-9); }
+.run-detail-error-label { font-size: 12px; font-weight: 600; color: var(--el-color-danger); margin-bottom: 4px; }
+.run-detail-error-text { font-size: 13px; color: var(--el-color-danger); line-height: 1.5; word-break: break-word; }
+.run-detail-section { margin-top: 20px; }
+.run-detail-section-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink-700); margin-bottom: 12px; }
+.run-detail-section-title::before { content: ''; width: 3px; height: 14px; border-radius: 2px; background: var(--el-color-primary); }
+.run-detail-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 16px; }
+.run-detail-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.run-detail-label { font-size: 12px; color: var(--ink-500); }
+.run-detail-value { font-size: 14px; color: var(--ink-900); word-break: break-word; }
+.run-detail-text { margin-top: 14px; }
+.run-detail-text-body { margin-top: 4px; font-size: 14px; color: var(--ink-900); line-height: 1.6; word-break: break-word; white-space: pre-wrap; }
+.run-detail-lyrics { margin: 4px 0 0; padding: 12px 14px; background: var(--el-fill-color-light); border-radius: 8px; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 14px; line-height: 1.6; color: var(--ink-900); max-height: 300px; overflow: auto; }
 </style>

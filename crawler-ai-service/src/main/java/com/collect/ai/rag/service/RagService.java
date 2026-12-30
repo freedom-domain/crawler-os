@@ -2092,7 +2092,7 @@ public class RagService {
 
     /**
      * AI 单独推荐时长：根据风格描述/歌词/名称等上下文推荐合适的歌曲时长（秒）。
-     * 模型只输出整数；提取首个整数后钳制到生成表单允许范围 [1, 600]。
+     * 模型只输出整数；提取首个整数后按歌词区间钳制（仅 1 秒下限，时长不设上限）。
      */
     public Integer generateMusicDurationRecommend(String name, String prompt, String lyrics, Long chatModelId) {
         String systemPrompt = "你是一位音乐制作顾问，为 AI 音乐生成推荐合适的歌曲时长。"
@@ -2323,7 +2323,7 @@ public class RagService {
         Matcher duration = ASSIST_DURATION_FIELD.matcher(json);
         if (duration.find()) {
             int seconds = Integer.parseInt(duration.group(1));
-            result.setDurationSec(Math.min(Math.max(seconds, 1), 600));
+            result.setDurationSec(Math.max(seconds, 1));
         }
         if (!assistHasTextStatic(result.getName()) && !assistHasTextStatic(result.getDescription())
                 && !assistHasTextStatic(result.getLyrics())) {
@@ -2390,7 +2390,7 @@ public class RagService {
 
     /**
      * 从 JSON 节点取推荐时长（秒）：兼容常见别名与「180秒」类带单位文本（提取首个整数）；
-     * 缺失或非法返回 null，合法值钳制到生成表单允许范围 [1, 600]。
+     * 缺失或非法返回 null，合法值仅保证 1 秒下限（时长不设上限）。
      */
     /**
      * 从文本提取时长秒数（单位感知）：优先带单位的数字——「4分30秒」→270、「280秒」→280；
@@ -2424,7 +2424,7 @@ public class RagService {
                 seconds = extractDurationSeconds(value.asText());
             }
             if (seconds != null && seconds > 0) {
-                return Math.min(Math.max(seconds, 1), 600);
+                return Math.max(seconds, 1);
             }
         }
         return null;

@@ -6,7 +6,7 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 
-/** 音乐生成接口配置（AI 辅助 Token 预算）：数据库持久化单行，启动时加载应用，保存即生效。服务地址/模型名称/API Key 由协议档案管理（ai_music_protocol）。 */
+/** 音乐生成接口配置（AI 辅助 Token 预算）：数据库持久化单行，启动时加载应用，保存即生效。服务地址/模型名称/API Key 与生成参数默认值由协议档案管理（ai_music_protocol）。 */
 @Data
 @TableName("ai_music_config")
 public class AiMusicConfig {

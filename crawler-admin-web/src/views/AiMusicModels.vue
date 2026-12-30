@@ -46,6 +46,12 @@
                 </template>
               </el-table-column>
               <el-table-column prop="model" label="模型名称" min-width="160" show-overflow-tooltip />
+              <el-table-column label="默认模型" width="100" align="center">
+                <template #default="{ row }">
+                  <el-tag v-if="row.defaultModel" type="success" effect="light">默认</el-tag>
+                  <span v-else class="text-muted">-</span>
+                </template>
+              </el-table-column>
               <el-table-column label="API Key" min-width="100" align="center">
                 <template #default="{ row }">
                   <el-tag :type="row.apiKeyConfigured ? 'success' : 'info'" effect="light">
@@ -61,7 +67,7 @@
               <el-table-column label="操作" width="80" fixed="right" align="center">
                 <template #default="{ row }">
                   <TableRowActions
-                    :items="rowActions"
+                    :items="rowActions(row)"
                     @command="command => handleRowAction(command, row)"
                   />
                 </template>
@@ -72,12 +78,25 @@
       </div>
     </component>
 
-    <el-dialog
-      v-model="dialogVisible"
-      :title="editingId === null ? '新增音乐生成模型' : '编辑音乐生成模型'"
-      width="640px"
+    <el-drawer
+      v-model="drawerVisible"
+      direction="rtl"
+      size="min(600px, 94vw)"
+      :show-close="false"
+      :close-on-click-modal="false"
+      append-to-body
+      class="music-model-drawer"
       @closed="resetForm"
     >
+      <template #header>
+        <div class="drawer-header-row">
+          <strong class="drawer-title">{{ editingId === null ? '新增音乐生成模型' : '编辑音乐生成模型' }}</strong>
+          <el-button link aria-label="关闭" title="关闭" @click="drawerVisible = false">
+            <el-icon><Close /></el-icon>
+          </el-button>
+        </div>
+      </template>
+
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
         <div class="form-grid">
           <el-form-item label="档案名称" prop="name">
@@ -85,9 +104,10 @@
           </el-form-item>
           <el-form-item label="接口风格" prop="apiStyle">
             <el-select v-model="form.apiStyle">
-              <el-option label="ACE-Step 1.5（异步任务，mp3）" value="acestep15" />
-              <el-option label="ACE music（旧版同步，wav）" value="ace" />
+              <el-option label="ACE-Step 1.5" value="acestep15" />
+              <el-option label="ACE music" value="ace" />
             </el-select>
+            <small class="field-hint">{{ form.apiStyle === 'ace' ? '旧版协议额外支持采样器模式与循环深度。' : '此协议不支持采样器模式与循环深度（旧版协议专有）。' }}</small>
           </el-form-item>
           <el-form-item label="供应商" prop="providerId">
             <el-select
@@ -113,6 +133,59 @@
           <el-form-item label="模型名称" prop="model">
             <el-input v-model="form.model" maxlength="128" placeholder="例如 acestep-v15-turbo" />
           </el-form-item>
+          <el-form-item label="默认模型" class="full-width">
+            <el-checkbox v-model="form.defaultModel" :disabled="editingId !== null && form.defaultModel">
+              设为默认音乐生成模型
+            </el-checkbox>
+            <small class="field-hint">设为默认后会替换当前默认模型；音乐生成表单默认选中默认模型。</small>
+          </el-form-item>
+          <el-form-item label="时长下限（秒）">
+            <el-input-number v-model="form.minDurationSec" :min="1" :max="3600" :step="10" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="时长默认（秒）">
+            <el-input-number v-model="form.defaultDurationSec" :min="1" :max="3600" :step="10" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="时长上限（秒）">
+            <el-input-number v-model="form.maxDurationSec" :min="1" :max="3600" :step="10" controls-position="right" />
+            <small class="field-hint">音乐模型单次生成上限；生成请求超过上限会明确提示</small>
+          </el-form-item>
+          <el-form-item label="推理步数默认">
+            <el-input-number v-model="form.defaultSteps" :min="1" :max="50" controls-position="right" />
+          </el-form-item>
+          <el-form-item v-if="form.apiStyle === 'ace'" label="循环深度默认">
+            <el-input-number v-model="form.defaultLoopDepth" :min="1" :max="8" controls-position="right" />
+          </el-form-item>
+          <el-form-item v-if="form.apiStyle === 'ace'" label="采样器模式默认">
+            <el-select v-model="form.defaultSamplerMode">
+              <el-option label="ab3" value="ab3" />
+              <el-option label="euler" value="euler" />
+            </el-select>
+            <small class="field-hint">扩散积分方法（ACE Music 旧版协议专有）</small>
+          </el-form-item>
+          <el-form-item label="语言默认">
+            <el-select
+              v-model="form.defaultLanguage"
+              filterable
+              allow-create
+              default-first-option
+              placeholder="例如 auto / zh / en"
+            >
+              <el-option label="自动 (auto)" value="auto" />
+              <el-option label="中文 (zh)" value="zh" />
+              <el-option label="英语 (en)" value="en" />
+              <el-option label="日语 (ja)" value="ja" />
+              <el-option label="韩语 (ko)" value="ko" />
+              <el-option label="粤语 (yue)" value="yue" />
+            </el-select>
+            <small class="field-hint">歌词语言代码；两种协议均接受语言代码，可从常用语言选择或输入其它代码</small>
+          </el-form-item>
+          <el-form-item v-if="form.apiStyle === 'acestep15'" label="音频格式">
+            <el-select v-model="form.audioFormat">
+              <el-option label="MP3" value="mp3" />
+              <el-option label="WAV" value="wav" />
+            </el-select>
+            <small class="field-hint">仅 ACE-Step 1.5 生效；可选格式以服务端实际支持为准</small>
+          </el-form-item>
           <el-form-item label="API Key" class="full-width">
             <el-input
               v-model="form.apiKey"
@@ -132,17 +205,19 @@
         </div>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="saveModel">保存</el-button>
+        <div class="drawer-footer">
+          <el-button @click="drawerVisible = false">取消</el-button>
+          <el-button type="primary" :loading="saving" @click="saveModel">保存</el-button>
+        </div>
       </template>
-    </el-dialog>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Delete, Edit } from '@element-plus/icons-vue'
+import { Close, Delete, Edit, Star } from '@element-plus/icons-vue'
 import TableRowActions, { type TableRowAction } from '@/components/TableRowActions.vue'
 import {
   createMusicProtocol,
@@ -167,6 +242,17 @@ interface MusicProtocol {
   model: string
   apiKeyConfigured: boolean
   enabled: boolean
+  /** 默认模型（全局唯一，生成表单默认选中） */
+  defaultModel: boolean
+  /** 生成参数（可空=按全局默认 200/600/15/ab3/2/auto 生效） */
+  defaultDurationSec?: number | null
+  maxDurationSec?: number | null
+  minDurationSec?: number | null
+  defaultSteps?: number | null
+  defaultSamplerMode?: string | null
+  defaultLoopDepth?: number | null
+  defaultLanguage?: string | null
+  audioFormat?: string | null
 }
 
 const API_STYLE_LABELS: Record<string, string> = {
@@ -176,6 +262,17 @@ const API_STYLE_LABELS: Record<string, string> = {
 
 const apiStyleLabel = (apiStyle: string) => API_STYLE_LABELS[apiStyle] || apiStyle
 
+/** 生成参数内置默认（与后端 MusicProperties 全局默认一致；模型未配置时按此回显） */
+const BUILTIN_DEFAULTS = {
+  defaultDurationSec: 200,
+  maxDurationSec: 600,
+  minDurationSec: 1,
+  defaultSteps: 15,
+  defaultSamplerMode: 'ab3',
+  defaultLoopDepth: 2,
+  defaultLanguage: 'auto'
+}
+
 const emptyModel = () => ({
   name: '',
   apiStyle: 'acestep15',
@@ -183,7 +280,16 @@ const emptyModel = () => ({
   model: '',
   apiKey: '',
   clearApiKey: false,
-  enabled: true
+  enabled: true,
+  defaultModel: false,
+  defaultDurationSec: BUILTIN_DEFAULTS.defaultDurationSec,
+  maxDurationSec: BUILTIN_DEFAULTS.maxDurationSec,
+  minDurationSec: BUILTIN_DEFAULTS.minDurationSec,
+  defaultSteps: BUILTIN_DEFAULTS.defaultSteps,
+  defaultSamplerMode: BUILTIN_DEFAULTS.defaultSamplerMode,
+  defaultLoopDepth: BUILTIN_DEFAULTS.defaultLoopDepth,
+  defaultLanguage: BUILTIN_DEFAULTS.defaultLanguage,
+  audioFormat: 'mp3'
 })
 
 const protocols = ref<MusicProtocol[]>([])
@@ -191,7 +297,7 @@ const providers = ref<ModelProvider[]>([])
 const searchKeyword = ref('')
 const loading = ref(false)
 const saving = ref(false)
-const dialogVisible = ref(false)
+const drawerVisible = ref(false)
 const editingId = ref<number | null>(null)
 /** 编辑未关联供应商的档案时记录其直连地址，弹窗内提示当前生效配置 */
 const editingDirectUrl = ref('')
@@ -211,7 +317,14 @@ const filteredProtocols = computed(() => {
       .some(value => (value || '').toLowerCase().includes(keyword)))
 })
 
-const rowActions: TableRowAction[] = [
+const settingDefaultId = ref<number | null>(null)
+const rowActions = (protocol: MusicProtocol): TableRowAction[] => [
+  {
+    command: 'set-default',
+    label: '设为默认',
+    icon: Star,
+    disabled: protocol.defaultModel || settingDefaultId.value !== null
+  },
   { command: 'edit', label: '编辑', icon: Edit },
   { command: 'delete', label: '删除', icon: Delete, danger: true }
 ]
@@ -237,7 +350,16 @@ const loadProtocols = async () => {
         baseUrl: item.baseUrl || '',
         model: item.model || '',
         apiKeyConfigured: !!item.apiKeyConfigured,
-        enabled: !!item.enabled
+        enabled: !!item.enabled,
+        defaultModel: !!item.defaultModel,
+        defaultDurationSec: item.defaultDurationSec ?? null,
+        maxDurationSec: item.maxDurationSec ?? null,
+        minDurationSec: item.minDurationSec ?? null,
+        defaultSteps: item.defaultSteps ?? null,
+        defaultSamplerMode: item.defaultSamplerMode ?? null,
+        defaultLoopDepth: item.defaultLoopDepth ?? null,
+        defaultLanguage: item.defaultLanguage ?? null,
+        audioFormat: item.audioFormat ?? null
       }))
     }
   } catch {
@@ -261,7 +383,7 @@ const openCreate = () => {
   editingDirectUrl.value = ''
   apiKeyConfigured.value = false
   Object.assign(form, emptyModel())
-  dialogVisible.value = true
+  drawerVisible.value = true
 }
 
 const openEdit = (protocol: MusicProtocol) => {
@@ -275,9 +397,18 @@ const openEdit = (protocol: MusicProtocol) => {
     model: protocol.model,
     apiKey: '',
     clearApiKey: false,
-    enabled: protocol.enabled
+    enabled: protocol.enabled,
+    defaultModel: protocol.defaultModel,
+    defaultDurationSec: protocol.defaultDurationSec ?? BUILTIN_DEFAULTS.defaultDurationSec,
+    maxDurationSec: protocol.maxDurationSec ?? BUILTIN_DEFAULTS.maxDurationSec,
+    minDurationSec: protocol.minDurationSec ?? BUILTIN_DEFAULTS.minDurationSec,
+    defaultSteps: protocol.defaultSteps ?? BUILTIN_DEFAULTS.defaultSteps,
+    defaultSamplerMode: protocol.defaultSamplerMode || BUILTIN_DEFAULTS.defaultSamplerMode,
+    defaultLoopDepth: protocol.defaultLoopDepth ?? BUILTIN_DEFAULTS.defaultLoopDepth,
+    defaultLanguage: protocol.defaultLanguage || BUILTIN_DEFAULTS.defaultLanguage,
+    audioFormat: protocol.audioFormat || 'mp3'
   })
-  dialogVisible.value = true
+  drawerVisible.value = true
 }
 
 const resetForm = () => {
@@ -294,6 +425,15 @@ const buildPayload = () => {
     providerId: string
     model: string
     enabled: boolean
+    defaultModel: boolean
+    defaultDurationSec: number
+    maxDurationSec: number
+    minDurationSec: number
+    defaultSteps: number
+    defaultSamplerMode: string
+    defaultLoopDepth: number
+    defaultLanguage: string
+    audioFormat: string
     apiKey?: string
     clearApiKey?: boolean
   } = {
@@ -301,7 +441,16 @@ const buildPayload = () => {
     apiStyle: form.apiStyle,
     providerId: form.providerId,
     model: form.model.trim(),
-    enabled: form.enabled
+    enabled: form.enabled,
+    defaultModel: form.defaultModel,
+    defaultDurationSec: form.defaultDurationSec,
+    maxDurationSec: form.maxDurationSec,
+    minDurationSec: form.minDurationSec,
+    defaultSteps: form.defaultSteps,
+    defaultSamplerMode: form.defaultSamplerMode.trim(),
+    defaultLoopDepth: form.defaultLoopDepth,
+    defaultLanguage: form.defaultLanguage.trim(),
+    audioFormat: form.audioFormat
   }
   if (form.clearApiKey) payload.clearApiKey = true
   else if (form.apiKey.trim()) payload.apiKey = form.apiKey.trim()
@@ -309,6 +458,10 @@ const buildPayload = () => {
 }
 
 const saveModel = async () => {
+  if (form.defaultDurationSec > form.maxDurationSec) {
+    ElMessage.warning('时长默认值不能超过时长上限')
+    return
+  }
   if (!await formRef.value?.validate().catch(() => false)) return
   saving.value = true
   try {
@@ -317,7 +470,7 @@ const saveModel = async () => {
       : await updateMusicProtocol(editingId.value, buildPayload())
     if (!response) return
     ElMessage.success('音乐生成模型已保存')
-    dialogVisible.value = false
+    drawerVisible.value = false
     await loadProtocols()
   } catch {
     // 请求拦截器已提示错误
@@ -370,8 +523,32 @@ const removeModel = async (protocol: MusicProtocol) => {
 }
 
 const handleRowAction = (command: string, protocol: MusicProtocol) => {
-  if (command === 'edit') openEdit(protocol)
+  if (command === 'set-default') void setDefaultModel(protocol)
+  else if (command === 'edit') openEdit(protocol)
   else if (command === 'delete') void removeModel(protocol)
+}
+
+/** 设为默认：复用更新接口（后端保证全局唯一并替换当前默认）；未关联供应商的档案需先编辑绑定 */
+const setDefaultModel = async (protocol: MusicProtocol) => {
+  if (protocol.defaultModel || settingDefaultId.value !== null) return
+  settingDefaultId.value = protocol.id
+  try {
+    const response: any = await updateMusicProtocol(protocol.id, {
+      name: protocol.name,
+      apiStyle: protocol.apiStyle,
+      providerId: protocol.providerId != null ? String(protocol.providerId) : '',
+      model: protocol.model,
+      enabled: protocol.enabled,
+      defaultModel: true
+    })
+    if (!response) return
+    ElMessage.success(`已将“${protocol.name}”设为默认音乐生成模型`)
+    await loadProtocols()
+  } catch {
+    // 请求拦截器已提示错误
+  } finally {
+    settingDefaultId.value = null
+  }
 }
 
 onMounted(() => {
@@ -398,9 +575,18 @@ onMounted(() => {
 .full-width :deep(.el-checkbox) { display: flex; margin-top: 8px; }
 .field-hint { display: block; margin-top: 6px; color: var(--ink-500); line-height: 1.5; }
 .field-hint--warn { color: var(--el-color-warning); }
+.drawer-header-row { display: flex; justify-content: space-between; align-items: center; width: 100%; }
+.drawer-title { font-size: 16px; font-weight: 600; color: var(--ink-900); }
+.drawer-footer { display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
 .unlinked-provider { color: var(--ink-500); cursor: default; }
 @media (max-width: 680px) {
   .card-header { flex-direction: column; }
   .form-grid, .model-filters { grid-template-columns: 1fr; }
+}
+
+:global(.music-model-drawer .el-drawer__header) {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
 }
 </style>

@@ -355,7 +355,7 @@ CREATE TABLE IF NOT EXISTS ai_music_config (
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='音乐生成接口配置（Token 预算；服务地址/模型/API Key 见 ai_music_protocol）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='音乐生成接口配置（AI 辅助 Token 预算；服务地址/模型/API Key 见 ai_music_protocol，生成参数默认值见 ai_music_protocol）';
 
 CREATE TABLE IF NOT EXISTS ai_music_protocol (
     id BIGINT NOT NULL AUTO_INCREMENT,
@@ -367,10 +367,68 @@ CREATE TABLE IF NOT EXISTS ai_music_protocol (
     api_key VARCHAR(1024) NOT NULL DEFAULT '' COMMENT 'API Key（服务未鉴权时留空）',
     sort_order INT NOT NULL DEFAULT 0 COMMENT '排序（生成表单下拉升序）',
     enabled TINYINT NOT NULL DEFAULT 1 COMMENT '启用：1=启用 0=停用',
+    is_default TINYINT NOT NULL DEFAULT 0 COMMENT '默认模型：1=默认（生成表单默认选中，全局唯一）',
+    default_duration_sec INT NULL COMMENT '生成参数默认：时长（秒），NULL 按默认 200',
+    max_duration_sec INT NULL COMMENT '生成参数：时长上限（秒），与模型单次生成上限一致，NULL 按默认 600',
+    min_duration_sec INT NULL COMMENT '生成参数：时长下限（秒），NULL 按默认 1',
+    default_steps INT NULL COMMENT '生成参数默认：推理步数，NULL 按默认 15',
+    default_sampler_mode VARCHAR(32) NULL COMMENT '生成参数默认：采样器模式（ace 旧版协议），NULL 按默认 ab3',
+    default_loop_depth INT NULL COMMENT '生成参数默认：循环深度（ace 旧版协议），NULL 按默认 2',
+    default_language VARCHAR(16) NULL COMMENT '生成参数默认：歌词语言，NULL 按默认 auto',
+    audio_format VARCHAR(16) NULL COMMENT '音频格式：mp3/wav，仅 ACE-Step 1.5 协议生效，NULL 按默认 mp3',
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='音乐生成协议档案';
+
+CREATE TABLE IF NOT EXISTS ai_music_auto_gen_task (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    user_id BIGINT NOT NULL COMMENT '创建者用户 ID（自动生成的记录归属该用户）',
+    name VARCHAR(128) NOT NULL DEFAULT '' COMMENT '任务名称（可选，列表展示用）',
+    chat_model_id BIGINT NULL COMMENT 'AI 聊天模型 ID（一键生成创作歌词/描述用），NULL 用系统默认模型',
+    theme VARCHAR(128) NULL COMMENT '歌曲主题（AI 创作输入，可空）',
+    mood VARCHAR(128) NULL COMMENT '歌曲情绪（AI 创作输入，可空）',
+    style VARCHAR(128) NOT NULL DEFAULT '' COMMENT '音乐风格（AI 创作输入，也随生成保存进记录）',
+    instrument VARCHAR(512) NULL COMMENT '主导乐器（可多选，用「、」连接，AI 创作输入，可空）',
+    prompt VARCHAR(2000) NULL COMMENT '音乐风格描述（可选补充细节，AI 创作输入，可空）',
+    duration_sec INT NULL COMMENT '时长（秒），NULL 用 AI 推荐时长',
+    language VARCHAR(16) NULL COMMENT '歌词语言代码，NULL 按所选模型默认',
+    protocol_id BIGINT NULL COMMENT '协议档案 ID，NULL 使用默认协议',
+    interval_min INT NOT NULL DEFAULT 60 COMMENT '生成间隔（分钟）：距上次触发达到该间隔即再次触发',
+    enabled TINYINT NOT NULL DEFAULT 1 COMMENT '是否启用：1=启用（周期性自动生成）0=停用',
+    last_run_time DATETIME NULL COMMENT '上次触发时间（NULL 表示尚未触发，到期即触发）',
+    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_ai_music_auto_gen_task_enabled (enabled, last_run_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='音乐自动生成任务（定时版 AI 一键生成）';
+
+CREATE TABLE IF NOT EXISTS ai_music_auto_gen_task_run (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    task_id BIGINT NOT NULL COMMENT '自动生成任务 ID',
+    user_id BIGINT NOT NULL COMMENT '任务创建者用户 ID',
+    trigger_type VARCHAR(16) NOT NULL COMMENT '触发方式：SCHEDULED=定时触发，MANUAL=立即运行',
+    status VARCHAR(16) NOT NULL COMMENT '运行结果：SUCCESS=成功，FAILED=失败',
+    theme VARCHAR(128) NULL COMMENT '歌曲主题（「随机」已解析为实际值）',
+    mood VARCHAR(128) NULL COMMENT '歌曲情绪（「随机」已解析为实际值）',
+    style VARCHAR(128) NULL COMMENT '音乐风格（「随机」已解析为实际值）',
+    instrument VARCHAR(512) NULL COMMENT '主导乐器（「、」连接）',
+    prompt VARCHAR(2000) NULL COMMENT '音乐风格描述（任务输入）',
+    chat_model_id BIGINT NULL COMMENT 'AI 聊天模型 ID',
+    duration_sec INT NULL COMMENT '任务配置时长（秒），NULL 用 AI 推荐',
+    language VARCHAR(16) NULL COMMENT '歌词语言代码',
+    protocol_id BIGINT NULL COMMENT '协议档案 ID',
+    ai_name VARCHAR(128) NULL COMMENT 'AI 创作的歌曲名称',
+    ai_description MEDIUMTEXT NULL COMMENT 'AI 创作的风格描述（作为生成的 prompt）',
+    ai_lyrics MEDIUMTEXT NULL COMMENT 'AI 创作的歌词',
+    ai_duration_sec INT NULL COMMENT 'AI 推荐时长（秒）',
+    seed INT NULL COMMENT '本次生成随机种子',
+    generation_id BIGINT NULL COMMENT '生成的音乐记录 ID（成功时）',
+    error_message VARCHAR(1024) NULL COMMENT '失败原因',
+    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '运行时间',
+    PRIMARY KEY (id),
+    KEY idx_ai_music_auto_gen_run_task (task_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='音乐自动生成任务运行记录';
 
 CREATE TABLE IF NOT EXISTS ai_model_provider (
     id BIGINT NOT NULL AUTO_INCREMENT,
