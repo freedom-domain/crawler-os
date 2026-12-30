@@ -263,7 +263,15 @@
       @change="loadData"
     />
 
-    <el-dialog v-model="createVisible" :title="editingId ? '编辑爬虫' : '新建爬虫'" width="700px" top="5vh" class="spider-dialog">
+    <el-drawer
+      v-model="createVisible"
+      :title="editingId ? '编辑爬虫' : '新建爬虫'"
+      direction="rtl"
+      size="min(720px, 94vw)"
+      :close-on-click-modal="false"
+      append-to-body
+      class="spider-drawer"
+    >
       <el-form :model="form" label-width="110px">
         <el-form-item label="名称" required>
           <el-input v-model="form.name" />
@@ -416,7 +424,7 @@
         <el-button @click="createVisible = false">取消</el-button>
         <el-button type="primary" @click="handleSubmit">确定</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
 
     <el-dialog v-model="scheduleDialogVisible" title="编辑调度表达式" width="560px" top="20vh">
       <el-form label-width="110px">
@@ -1289,13 +1297,13 @@ onUnmounted(cancelScheduledFilterSearch)
 .schedule-editable:hover { opacity: .8; }
 :deep(.el-table .el-switch__label) { white-space: nowrap; }
 
-:deep(.spider-dialog .el-dialog__body) {
-  height: 70vh;
-  overflow-y: auto;
-  padding-top: 10px;
-}
-:deep(.spider-dialog .el-form-item__label) {
+:deep(.spider-drawer .el-form-item__label) {
   white-space: nowrap;
+}
+:global(.spider-drawer .el-drawer__header) {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
 }
 
 @media (max-width: 767px) {
