@@ -9,6 +9,10 @@ public class MusicGenerateRequest {
     private String name;
     /** 音乐风格（可选，生成表单/一键生成选定后随记录保存） */
     private String style;
+    /** 歌曲主题（可选，继承生成配置选择或自动生成任务选择，随记录保存） */
+    private String theme;
+    /** 歌曲情绪（可选，继承生成配置选择或自动生成任务选择，随记录保存） */
+    private String mood;
     /** 音乐风格描述（必填） */
     private String prompt;
     /** 歌词（可选，空字符串表示纯音乐） */

@@ -149,6 +149,8 @@ export const deleteTtsHistory = (id: string) => request.delete(`/ai/tts/history/
 export const musicGenerate = (data: {
   name?: string
   style?: string
+  theme?: string
+  mood?: string
   prompt: string
   lyrics?: string
   durationSec?: number

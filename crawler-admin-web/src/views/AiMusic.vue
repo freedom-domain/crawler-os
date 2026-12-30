@@ -58,8 +58,15 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="style" label="风格" width="120" show-overflow-tooltip resizable>
-            <template #default="{ row }">{{ row.style || '—' }}</template>
+          <el-table-column label="主题/情绪/风格" min-width="160" show-overflow-tooltip resizable>
+            <template #default="{ row }">{{ formatCreativeTrio(row.theme, row.mood, row.style) }}</template>
+          </el-table-column>
+          <el-table-column label="生成方式" width="100" align="center" resizable>
+            <template #default="{ row }">
+              <el-tag :type="row.genSource === 'TASK' ? 'success' : 'info'" size="small" effect="light">
+                {{ row.genSource === 'TASK' ? '自动生成' : '手动' }}
+              </el-tag>
+            </template>
           </el-table-column>
           <el-table-column prop="createTime" label="时间" width="170" resizable>
             <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
@@ -171,6 +178,18 @@
               <span class="run-detail-value">{{ detailRecord.style || '—' }}</span>
             </div>
             <div class="run-detail-field">
+              <span class="run-detail-label">主题</span>
+              <span class="run-detail-value">{{ detailRecord.theme || '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">情绪</span>
+              <span class="run-detail-value">{{ detailRecord.mood || '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">生成方式</span>
+              <span class="run-detail-value">{{ detailRecord.genSource === 'TASK' ? '自动生成' : '手动' }}</span>
+            </div>
+            <div class="run-detail-field">
               <span class="run-detail-label">时长</span>
               <span class="run-detail-value">{{ detailRecord.durationSec }} 秒</span>
             </div>
@@ -276,6 +295,7 @@
                 placeholder="选择歌曲主题，或留空由风格/描述决定"
                 style="width: 100%"
               >
+                <el-option :value="CREATIVE_RANDOM" label="随机" />
                 <el-option-group v-for="group in MUSIC_THEME_GROUPS" :key="group.label" :label="group.label">
                   <el-option v-for="t in group.styles" :key="t" :label="t" :value="t" />
                 </el-option-group>
@@ -290,6 +310,7 @@
                 placeholder="选择歌曲情绪，或留空由主题/风格/描述决定"
                 style="width: 100%"
               >
+                <el-option :value="CREATIVE_RANDOM" label="随机" />
                 <el-option-group v-for="group in MUSIC_MOOD_GROUPS" :key="group.label" :label="group.label">
                   <el-option v-for="m in group.styles" :key="m" :label="m" :value="m" />
                 </el-option-group>
@@ -304,6 +325,7 @@
                 placeholder="选择音乐风格，或留空由下方描述决定"
                 style="width: 100%"
               >
+                <el-option :value="CREATIVE_RANDOM" label="随机" />
                 <el-option-group v-for="group in MUSIC_STYLE_GROUPS" :key="group.label" :label="group.label">
                   <el-option v-for="style in group.styles" :key="style" :label="style" :value="style" />
                 </el-option-group>
@@ -462,6 +484,38 @@
             </template>
           </el-input>
         </el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="歌曲主题">
+              <el-select
+                v-model="genTheme"
+                filterable
+                clearable
+                placeholder="选择歌曲主题，或留空"
+                style="width: 100%"
+              >
+                <el-option-group v-for="group in MUSIC_THEME_GROUPS" :key="group.label" :label="group.label">
+                  <el-option v-for="t in group.styles" :key="t" :label="t" :value="t" />
+                </el-option-group>
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="歌曲情绪">
+              <el-select
+                v-model="genMood"
+                filterable
+                clearable
+                placeholder="选择歌曲情绪，或留空"
+                style="width: 100%"
+              >
+                <el-option-group v-for="group in MUSIC_MOOD_GROUPS" :key="group.label" :label="group.label">
+                  <el-option v-for="m in group.styles" :key="m" :label="m" :value="m" />
+                </el-option-group>
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
         <el-form-item label="音乐风格">
           <el-select
             v-model="style"
@@ -951,9 +1005,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import { Close, CopyDocument, Delete, Download, Document, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search, Setting, Timer, VideoPlay } from '@element-plus/icons-vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   createMusicAutoGenTask,
   deleteMusicAutoGenTask,
@@ -989,6 +1044,9 @@ const name = ref('')
 const prompt = ref('')
 /** 音乐风格：生成表单选定后随生成记录保存；一键生成「应用到表单」时回填 */
 const style = ref('')
+/** 歌曲主题/情绪：生成配置表单选定；一键生成「应用到表单」时回填，「再次生成」回填原记录值，随生成保存进记录 */
+const genTheme = ref('')
+const genMood = ref('')
 const lyrics = ref('')
 const durationSec = ref(200)
 const seed = ref(randomSeed())
@@ -1078,6 +1136,8 @@ const configDrawerVisible = ref(false)
 const openConfigDrawer = () => {
   name.value = ''
   style.value = ''
+  genTheme.value = ''
+  genMood.value = ''
   prompt.value = ''
   lyrics.value = ''
   seed.value = randomSeed()
@@ -1247,10 +1307,31 @@ const openDetail = (record: any) => {
   detailDialogVisible.value = true
 }
 
+const route = useRoute()
+const router = useRouter()
+
+/** 播放器点击歌名跳转携带 ?detail=<id>：按需拉取记录并打开详情抽屉；消费后移除参数，避免返回/刷新时重复打开。 */
+watch(() => route.query.detail, async (detail) => {
+  const id = Array.isArray(detail) ? detail[0] : detail
+  if (!id) return
+  void router.replace({ query: { ...route.query, detail: undefined } })
+  try {
+    const res: any = await musicHistoryDetail(String(id))
+    if (res?.data) {
+      detailRecord.value = res.data
+      detailDialogVisible.value = true
+    }
+  } catch {
+    // 请求拦截器已提示错误
+  }
+}, { immediate: true })
+
 /** 再次生成：用该记录的参数回填表单并回显原种子（同种子会生成完全相同的音频，便于复现）；打开生成配置抽屉，不自动提交，由用户调整后点击「开始生成」。 */
 const regenerate = (record: any) => {
   name.value = record.name || ''
   style.value = record.style || ''
+  genTheme.value = record.theme || ''
+  genMood.value = record.mood || ''
   prompt.value = record.prompt || ''
   lyrics.value = record.lyrics || ''
   durationSec.value = record.durationSec || BUILTIN_DEFAULTS.durationSec
@@ -1402,6 +1483,16 @@ const assistAllResult = ref<{
   durationSec?: number
 } | null>(null)
 
+/** 一键生成解析结果：选定「随机」时在请求时解析为实际值，应用到表单与随生成记录保存的均为实际值 */
+const assistAllResolved = ref({ theme: '', mood: '', style: '' })
+
+/** 解析「随机」哨兵：从对应选项池随机挑选一个实际值（与后端 MusicCreativeOptions.resolveRandom 口径一致）；非哨兵值原样返回 */
+const resolveCreativeOption = (value: string, groups: Array<{ label: string; styles: string[] }>) => {
+  if (value !== CREATIVE_RANDOM) return value
+  const pool = groups.flatMap(group => group.styles)
+  return pool[Math.floor(Math.random() * pool.length)] || ''
+}
+
 /** 歌词字数：剥离段落标记与空白（与后端时长估算口径一致），结果面板标签展示 */
 const lyricsCharCount = computed(() => {
   const lyrics = assistAllResult.value?.lyrics || ''
@@ -1416,6 +1507,7 @@ const openAssistAll = () => {
   assistAllStyle.value = ''
   assistAllPrompt.value = ''
   assistAllResult.value = null
+  assistAllResolved.value = { theme: '', mood: '', style: '' }
   assistAllDialogVisible.value = true
 }
 
@@ -1433,12 +1525,17 @@ const runAssistAll = async () => {
   if (assistAllLoading.value) return
   assistAllLoading.value = true
   try {
+    // 「随机」选项在请求时解析为实际值：AI 围绕实际值创作，应用到表单/随生成记录保存的也是实际值
+    const resolvedTheme = resolveCreativeOption(theme, MUSIC_THEME_GROUPS)
+    const resolvedMood = resolveCreativeOption(mood, MUSIC_MOOD_GROUPS)
+    const resolvedStyle = resolveCreativeOption(style, MUSIC_STYLE_GROUPS)
+    assistAllResolved.value = { theme: resolvedTheme, mood: resolvedMood, style: resolvedStyle }
     const res: any = await musicAssistAll({
       name: name.value.trim() || undefined,
-      theme: theme || undefined,
-      mood: mood || undefined,
+      theme: resolvedTheme || undefined,
+      mood: resolvedMood || undefined,
       instrument: instruments.length ? instruments.join('、') : undefined,
-      style: style || undefined,
+      style: resolvedStyle || undefined,
       prompt: desc || undefined,
       lyrics: lyrics.value || undefined,
       chatModelId: selectedChatModelId.value || undefined
@@ -1463,8 +1560,11 @@ const applyAssistAll = () => {
   if (data.description) prompt.value = data.description
   if (data.name) name.value = data.name
   if (data.lyrics) lyrics.value = data.lyrics
-  // 风格由一键生成回填：弹窗选定的风格随生成保存进记录（未选风格时保持表单现值）
-  if (assistAllStyle.value) style.value = assistAllStyle.value
+  // 风格/主题/情绪由一键生成回填：弹窗选定（「随机」已解析）的实际值随生成保存进记录（未选时保持表单现值）
+  const resolved = assistAllResolved.value
+  if (resolved.style) style.value = resolved.style
+  if (resolved.theme) genTheme.value = resolved.theme
+  if (resolved.mood) genMood.value = resolved.mood
   // 时长仅在 AI 返回合法值时覆盖（后端仅保证 1 秒下限，时长不设上限）
   if (data.durationSec && data.durationSec > 0) durationSec.value = data.durationSec
   assistAllDialogVisible.value = false
@@ -1472,10 +1572,14 @@ const applyAssistAll = () => {
 }
 
 /**
- * 生成任务完成后交给播放器：一律先加入播放列表（播放器内去重并提示）；
- * 正在播放歌曲时不打断；没有正在播放（播放器空闲：无曲目或已暂停）时直接播放刚生成的歌曲。
+ * 生成任务完成后交给播放器：仅在播放器显示时才加入播放列表（播放器内去重并提示），
+ * 且当前没有播放时接续播放刚生成的歌曲（正在播放则不打断）；
+ * 播放器未显示（无曲目且播放列表为空）时保持隐藏——不加入播放列表、不播放，
+ * 曲目随时可从历史记录播放/加入列表。
  */
 const handleGeneratedTrack = (record: any) => {
+  // 播放器未显示时直接结束：加入曲目会让播放器变为可见，与「未显示则不显示」的要求冲突
+  if (!musicPlayerStore.visible) return
   musicPlayerStore.addToPlaylist(record)
   if (!musicPlayerStore.isPlaying) {
     musicPlayerStore.play(record)
@@ -1530,6 +1634,8 @@ const generate = async () => {
     const res: any = await musicGenerate({
       name: name.value.trim() || undefined,
       style: style.value.trim() || undefined,
+      theme: genTheme.value.trim() || undefined,
+      mood: genMood.value.trim() || undefined,
       prompt: prompt.value.trim(),
       lyrics: lyrics.value || undefined,
       durationSec: durationSec.value,

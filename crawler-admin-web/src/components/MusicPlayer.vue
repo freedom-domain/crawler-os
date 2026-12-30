@@ -20,65 +20,372 @@
   >
     <el-icon><VideoPause v-if="playing" /><VideoPlay v-else /></el-icon>
   </div>
+  <!-- 全屏模式：整屏展示（大标题 + 大歌词 + 完整控制条）；走浏览器全屏 API，Esc 或退出按钮回到播放条 -->
+  <div v-else-if="fullscreen && (track || playlist.length)" ref="fullscreenRef" class="music-player-fullscreen">
+    <div class="fs-header">
+      <div
+        class="fs-title"
+        :class="{ 'is-clickable': !!track }"
+        :title="error || (track ? '查看详情' : undefined)"
+        @click="openTrackDetail"
+      >
+        <el-icon v-if="loading" class="is-loading"><Loading /></el-icon>
+        <span>{{ playerTitle }}</span>
+      </div>
+      <div class="fs-sub">
+        <template v-if="track">
+          <!-- 创作信息键值分明：标签小字次级色、值常规色突出，风格为主项值加粗；旧记录回退为时长/时间/格式 -->
+          <template v-if="track.theme || track.mood || track.style">
+            <span v-if="track.style" class="sub-style"><span class="sub-label">风格</span><span class="sub-value">{{ track.style }}</span></span>
+            <span v-if="track.theme"><span class="sub-label">主题</span><span class="sub-value">{{ track.theme }}</span></span>
+            <span v-if="track.mood"><span class="sub-label">情绪</span><span class="sub-value">{{ track.mood }}</span></span>
+          </template>
+          <template v-else>
+            <span v-if="track.durationSec"><span class="sub-label">时长</span><span class="sub-value">{{ track.durationSec }} 秒</span></span>
+            <span v-if="track.createTime">{{ formatDateTime(track.createTime) }}</span>
+            <span v-if="!loading && !error"><span class="sub-label">格式</span><span class="sub-value">{{ String(track.audioFormat || 'wav').toUpperCase() }}</span></span>
+          </template>
+        </template>
+        <span v-else>共 {{ playlist.length }} 首，点击播放从列表首曲开始</span>
+        <span v-if="remotePlaying" class="remote-hint">正在其他窗口播放</span>
+      </div>
+      <el-button class="fs-exit" circle text title="退出全屏（Esc）" @click="exitFullscreen">
+        <el-icon><Close /></el-icon>
+      </el-button>
+    </div>
+    <!-- 大歌词区：当前行高亮放大并居中滚动，点击行跳转到该行开始时间 -->
+    <div ref="fsLyricsScrollerRef" class="fs-lyrics">
+      <div v-if="lyricsLoading" class="fs-state">歌词加载中…</div>
+      <div v-else-if="lyricsError" class="fs-state">{{ lyricsError }}</div>
+      <div v-else-if="!lyricLines.length" class="fs-state">{{ track ? '纯音乐，暂无歌词' : '开始播放后在此显示歌词' }}</div>
+      <div v-else ref="fsLyricsListRef" class="fs-lyrics-list">
+        <div
+          v-for="(line, index) in timedLyrics"
+          :key="index"
+          class="fs-lyric-line"
+          :class="{ 'is-section': line.isSection, 'is-active': index === activeLyricIndex }"
+          :title="lyricDuration > 0 ? '点击跳转到该行' : undefined"
+          @click="seekToLyric(index)"
+        >{{ line.text }}</div>
+      </div>
+    </div>
+    <div class="fs-controls">
+      <div class="fs-buttons">
+        <!-- 传输区：居中列（播放按钮始终水平居中） -->
+        <div class="fs-transport">
+          <el-button circle :disabled="!playlist.length" title="上一首" @click="playPrevious">
+            <!-- 上一首：竖线 + 左向三角（skip 图标） -->
+            <svg class="player-svg-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M6.2 5.8h2.3v12.4H6.2z" />
+              <path d="M18.8 18.2 9.9 12 18.8 5.8z" />
+            </svg>
+          </el-button>
+          <el-button
+            circle
+            class="player-play-btn"
+            type="primary"
+            size="large"
+            :disabled="loading || !!error || (!track && !playlist.length)"
+            :title="playing ? '暂停' : '播放'"
+            @click="onPlayPauseClick"
+          >
+            <el-icon><VideoPause v-if="playing" /><VideoPlay v-else /></el-icon>
+          </el-button>
+          <el-button circle :disabled="!playlist.length" title="下一首" @click="playNext">
+            <!-- 下一首：右向三角 + 竖线 -->
+            <svg class="player-svg-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M5.2 5.8 14.1 12 5.2 18.2z" />
+              <path d="M15.5 5.8h2.3v12.4h-2.3z" />
+            </svg>
+          </el-button>
+          <el-button
+            circle
+            class="player-mode-btn"
+            :class="{ 'is-loop-active': playMode !== 'sequential' }"
+            :title="`播放模式：${playModeLabel}（点击切换）`"
+            @click="cyclePlayMode"
+          >
+            <!-- 顺序播放：右向箭头；列表循环：环形箭头；单曲循环：环形箭头 + 中心「1」 -->
+            <svg v-if="playMode === 'sequential'" class="player-svg-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M4.6 11h9.4v2H4.6z" />
+              <path d="M13.4 7.2 19.6 12 13.4 16.8z" />
+            </svg>
+            <svg v-else class="player-svg-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 5A7 7 0 1 0 19 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+              <path d="M19 7.6 16.5 12.1h5z" fill="currentColor" />
+              <text v-if="playMode === 'singleLoop'" x="12" y="15.2" text-anchor="middle" font-size="8" font-weight="700" fill="currentColor">1</text>
+            </svg>
+          </el-button>
+        </div>
+        <!-- 音量组：靠右列 -->
+        <div class="fs-vol">
+          <el-icon class="player-volume-icon" title="音量"><Headset /></el-icon>
+          <el-slider
+            class="fs-volume"
+            :model-value="volume"
+            :min="0"
+            :max="100"
+            :step="1"
+            :show-tooltip="false"
+            @input="onVolumeChange"
+          />
+        </div>
+      </div>
+    </div>
+    <!-- 底部：进度条全宽撑开（与底栏播放器一致） -->
+    <div class="fs-progress-row">
+      <span class="player-time">{{ formatTime(currentTime) }}</span>
+      <el-slider
+        class="fs-progress"
+        :model-value="currentTime"
+        :max="duration || 0"
+        :step="1"
+        :show-tooltip="false"
+        :disabled="loading || !duration || !!error"
+        @input="onSeek"
+      />
+      <span class="player-time">{{ formatTime(duration) }}</span>
+    </div>
+  </div>
   <!-- 展开态：完整播放器条 -->
   <div v-else-if="track || playlist.length" class="music-player">
+    <!-- 歌曲信息：左侧独立一列（歌名 + 创作信息） -->
     <div class="player-info">
-      <div class="player-title" :title="error || undefined">
+      <div
+        class="player-title"
+        :class="{ 'is-clickable': !!track }"
+        :title="error || (track ? '查看详情' : undefined)"
+        @click="openTrackDetail"
+      >
         <el-icon v-if="loading" class="is-loading"><Loading /></el-icon>
         <span>{{ playerTitle }}</span>
       </div>
       <div class="player-sub">
         <template v-if="track">
-          <span v-if="track.durationSec">时长 {{ track.durationSec }} 秒</span>
-          <span v-if="track.createTime">{{ formatDateTime(track.createTime) }}</span>
-          <span v-if="!loading && !error">格式 {{ String(track.audioFormat || 'wav').toUpperCase() }}</span>
+          <!-- 创作信息键值分明：标签小字次级色、值常规色突出，风格为主项值加粗；旧记录回退为时长/时间/格式 -->
+          <template v-if="track.theme || track.mood || track.style">
+            <span v-if="track.style" class="sub-style"><span class="sub-label">风格</span><span class="sub-value">{{ track.style }}</span></span>
+            <span v-if="track.theme"><span class="sub-label">主题</span><span class="sub-value">{{ track.theme }}</span></span>
+            <span v-if="track.mood"><span class="sub-label">情绪</span><span class="sub-value">{{ track.mood }}</span></span>
+          </template>
+          <template v-else>
+            <span v-if="track.durationSec"><span class="sub-label">时长</span><span class="sub-value">{{ track.durationSec }} 秒</span></span>
+            <span v-if="track.createTime">{{ formatDateTime(track.createTime) }}</span>
+            <span v-if="!loading && !error"><span class="sub-label">格式</span><span class="sub-value">{{ String(track.audioFormat || 'wav').toUpperCase() }}</span></span>
+          </template>
         </template>
         <span v-else>共 {{ playlist.length }} 首，点击播放从列表首曲开始</span>
         <span v-if="remotePlaying" class="remote-hint">正在其他窗口播放</span>
       </div>
     </div>
+    <!-- 播放控制（右上）+ 音量 + 功能图标 -->
     <div class="player-controls">
-      <el-button
-        circle
-        text
-        :disabled="!playlist.length"
-        title="上一首"
-        @click="playPrevious"
-      >
-        <el-icon><DArrowLeft /></el-icon>
-      </el-button>
-      <el-button
-        circle
-        type="primary"
-        :disabled="loading || !!error || (!track && !playlist.length)"
-        :title="playing ? '暂停' : '播放'"
-        @click="onPlayPauseClick"
-      >
-        <el-icon><VideoPause v-if="playing" /><VideoPlay v-else /></el-icon>
-      </el-button>
-      <el-button
-        circle
-        text
-        :disabled="!playlist.length"
-        title="下一首"
-        @click="playNext"
-      >
-        <el-icon><DArrowRight /></el-icon>
-      </el-button>
-      <el-button
-        circle
-        text
-        class="player-mode-btn"
-        :title="`播放模式：${playModeLabel}（点击切换）`"
-        @click="cyclePlayMode"
-      >
-        <el-icon>
-          <ArrowRight v-if="playMode === 'sequential'" />
-          <RefreshRight v-else />
-        </el-icon>
-        <span v-if="playMode === 'singleLoop'" class="mode-one">1</span>
-      </el-button>
-      <span class="player-time">{{ formatTime(currentTime) }}</span>
+      <!-- 传输区：控制格内水平居中（播放按钮始终居中） -->
+      <div class="player-transport">
+        <el-button
+          circle
+          text
+          :disabled="!playlist.length"
+          title="上一首"
+          @click="playPrevious"
+        >
+          <!-- 上一首：竖线 + 左向三角（skip 图标） -->
+          <svg class="player-svg-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M6.2 5.8h2.3v12.4H6.2z" />
+            <path d="M18.8 18.2 9.9 12 18.8 5.8z" />
+          </svg>
+        </el-button>
+        <el-button
+          circle
+          class="player-play-btn"
+          type="primary"
+          :disabled="loading || !!error || (!track && !playlist.length)"
+          :title="playing ? '暂停' : '播放'"
+          @click="onPlayPauseClick"
+        >
+          <el-icon><VideoPause v-if="playing" /><VideoPlay v-else /></el-icon>
+        </el-button>
+        <el-button
+          circle
+          text
+          :disabled="!playlist.length"
+          title="下一首"
+          @click="playNext"
+        >
+          <!-- 下一首：右向三角 + 竖线 -->
+          <svg class="player-svg-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M5.2 5.8 14.1 12 5.2 18.2z" />
+            <path d="M15.5 5.8h2.3v12.4h-2.3z" />
+          </svg>
+        </el-button>
+        <el-button
+          circle
+          text
+          class="player-mode-btn"
+          :class="{ 'is-loop-active': playMode !== 'sequential' }"
+          :title="`播放模式：${playModeLabel}（点击切换）`"
+          @click="cyclePlayMode"
+        >
+          <!-- 顺序播放：右向箭头；列表循环：环形箭头；单曲循环：环形箭头 + 中心「1」 -->
+          <svg v-if="playMode === 'sequential'" class="player-svg-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M4.6 11h9.4v2H4.6z" />
+            <path d="M13.4 7.2 19.6 12 13.4 16.8z" />
+          </svg>
+          <svg v-else class="player-svg-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 5A7 7 0 1 0 19 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+            <path d="M19 7.6 16.5 12.1h5z" fill="currentColor" />
+            <text v-if="playMode === 'singleLoop'" x="12" y="15.2" text-anchor="middle" font-size="8" font-weight="700" fill="currentColor">1</text>
+          </svg>
+        </el-button>
+      </div>
+      <!-- 音量组：靠右排列，与左侧播放控制分隔 -->
+      <div class="player-vol-group">
+        <el-icon class="player-volume-icon" title="音量"><Headset /></el-icon>
+        <el-slider
+          class="player-volume"
+          size="small"
+          :model-value="volume"
+          :min="0"
+          :max="100"
+          :step="1"
+          :show-tooltip="false"
+          @input="onVolumeChange"
+        />
+      </div>
+      <span class="player-divider" />
+      <!-- 右侧功能图标组：面板入口（歌词/历史/列表）与窗口控制（全屏/收起/关闭），组内间距收紧 -->
+      <div class="player-aux-group">
+        <!-- 同步歌词面板：当前行随播放进度高亮并居中滚动，点击行跳转到该行开始时间 -->
+        <el-popover
+          v-model:visible="lyricsVisible"
+          placement="top-end"
+          trigger="click"
+          :width="460"
+          popper-class="music-lyrics-popover"
+        >
+          <template #reference>
+            <el-button circle text title="同步歌词" :disabled="!track">
+              <el-icon><Document /></el-icon>
+            </el-button>
+          </template>
+          <div class="lyrics-panel">
+            <div class="lyrics-header">
+              <span class="lyrics-title">同步歌词</span>
+              <span class="lyrics-hint">{{ lyricsHint }}</span>
+            </div>
+            <div v-if="lyricsLoading" class="lyrics-state">歌词加载中…</div>
+            <div v-else-if="lyricsError" class="lyrics-state">{{ lyricsError }}</div>
+            <div v-else-if="!lyricLines.length" class="lyrics-state">该曲目没有歌词（纯音乐）</div>
+            <div v-else ref="lyricsListRef" class="lyrics-list">
+              <div
+                v-for="(line, index) in timedLyrics"
+                :key="index"
+                class="lyric-line"
+                :class="{ 'is-section': line.isSection, 'is-active': index === activeLyricIndex }"
+                :title="lyricDuration > 0 ? '点击跳转到该行' : undefined"
+                @click="seekToLyric(index)"
+              >{{ line.text }}</div>
+            </div>
+          </div>
+        </el-popover>
+        <!-- 播放历史面板：本机浏览器记录的最近播放曲目（localStorage），点击播放、可单条移除/清空 -->
+        <el-popover placement="top-end" trigger="click" :width="380" popper-class="music-playlist-popover">
+          <template #reference>
+            <el-button circle text title="播放历史（仅本机保存）">
+              <el-icon><Clock /></el-icon>
+            </el-button>
+          </template>
+          <div class="playlist-panel">
+            <div class="playlist-header">
+              <span class="playlist-title">播放历史（{{ playHistory.length }} 首）</span>
+              <el-button v-if="playHistory.length" link type="danger" size="small" @click="clearPlayHistory">清空</el-button>
+            </div>
+            <div class="playlist-items">
+              <el-empty
+                v-if="!playHistory.length"
+                description="暂无播放历史：播放歌曲后会记录在这里（仅保存在本机浏览器）"
+                :image-size="56"
+              />
+              <div
+                v-for="(item, index) in playHistory"
+                :key="`${item.id}-${index}`"
+                class="playlist-item"
+                :class="{ 'is-current': track && String(item.id) === String(track.id) }"
+                @click="playPlaylistItem(item)"
+              >
+                <span class="playlist-index">{{ index + 1 }}</span>
+                <div class="playlist-item-info">
+                  <div class="playlist-item-name">{{ item.name || `曲目 #${item.id}` }}</div>
+                  <div class="playlist-item-meta">
+                    <span>{{ formatDateTime(item.playedAt) }}</span>
+                    <span v-if="item.playCount > 1">播放 {{ item.playCount }} 次</span>
+                  </div>
+                </div>
+                <el-button link type="primary" title="加入播放列表" @click.stop="addHistoryToPlaylist(item)">
+                  <el-icon><FolderAdd /></el-icon>
+                </el-button>
+                <el-button link type="danger" title="从历史移除" @click.stop="removeHistoryAt(index)">
+                  <el-icon><CircleClose /></el-icon>
+                </el-button>
+              </div>
+            </div>
+          </div>
+        </el-popover>
+        <el-popover placement="top-end" trigger="click" :width="380" popper-class="music-playlist-popover">
+          <template #reference>
+            <el-badge :value="playlist.length" :max="99" :hidden="!playlist.length" class="player-playlist-badge">
+              <el-button circle text title="播放列表">
+                <el-icon><List /></el-icon>
+              </el-button>
+            </el-badge>
+          </template>
+          <div class="playlist-panel">
+            <div class="playlist-header">
+              <span class="playlist-title">播放列表（{{ playlist.length }} 首）</span>
+              <el-button v-if="playlist.length" link type="danger" size="small" @click="clearPlaylist">清空</el-button>
+            </div>
+            <div class="playlist-items">
+              <el-empty
+                v-if="!playlist.length"
+                description="暂无歌曲：在历史记录「更多」菜单中选择「加入播放列表」"
+                :image-size="56"
+              />
+              <div
+                v-for="(item, index) in playlist"
+                :key="`${item.id}-${index}`"
+                class="playlist-item"
+                :class="{ 'is-current': track && String(item.id) === String(track.id) }"
+                @click="playPlaylistItem(item)"
+              >
+                <span class="playlist-index">{{ index + 1 }}</span>
+                <div class="playlist-item-info">
+                  <div class="playlist-item-name">{{ item.name || `曲目 #${item.id}` }}</div>
+                  <div class="playlist-item-meta">
+                    <span v-if="item.durationSec">{{ item.durationSec }} 秒</span>
+                    <span v-if="item.createTime">{{ formatDateTime(item.createTime) }}</span>
+                  </div>
+                </div>
+                <el-button link type="danger" title="从播放列表移除" @click.stop="removeAt(index)">
+                  <el-icon><CircleClose /></el-icon>
+                </el-button>
+              </div>
+            </div>
+          </div>
+        </el-popover>
+        <el-button circle text title="全屏模式" @click="toggleFullscreen">
+          <el-icon><FullScreen /></el-icon>
+        </el-button>
+        <el-button circle text title="收起播放器" @click="toggleCollapsed">
+          <el-icon><ArrowDown /></el-icon>
+        </el-button>
+        <el-button circle text class="player-close-btn" title="关闭播放器" @click="handleClose">
+          <el-icon><CircleClose /></el-icon>
+        </el-button>
+      </div>
+    </div>
+    <!-- 底行：进度条全宽 -->
+    <div class="player-progress-row">
+      <span class="player-time player-current-time">{{ formatTime(currentTime) }}</span>
       <el-slider
         class="player-progress"
         size="small"
@@ -89,98 +396,7 @@
         :disabled="loading || !duration || !!error"
         @input="onSeek"
       />
-      <span class="player-time">{{ formatTime(duration) }}</span>
-      <el-icon class="player-volume-icon" title="音量"><Headset /></el-icon>
-      <el-slider
-        class="player-volume"
-        size="small"
-        :model-value="volume"
-        :min="0"
-        :max="100"
-        :step="1"
-        :show-tooltip="false"
-        @input="onVolumeChange"
-      />
-      <!-- 同步歌词面板：当前行随播放进度高亮并居中滚动，点击行跳转到该行开始时间 -->
-      <el-popover
-        v-model:visible="lyricsVisible"
-        placement="top-end"
-        trigger="click"
-        :width="460"
-        popper-class="music-lyrics-popover"
-      >
-        <template #reference>
-          <el-button circle text title="同步歌词" :disabled="!track">
-            <el-icon><Document /></el-icon>
-          </el-button>
-        </template>
-        <div class="lyrics-panel">
-          <div class="lyrics-header">
-            <span class="lyrics-title">同步歌词</span>
-            <span class="lyrics-hint">{{ lyricsHint }}</span>
-          </div>
-          <div v-if="lyricsLoading" class="lyrics-state">歌词加载中…</div>
-          <div v-else-if="lyricsError" class="lyrics-state">{{ lyricsError }}</div>
-          <div v-else-if="!lyricLines.length" class="lyrics-state">该曲目没有歌词（纯音乐）</div>
-          <div v-else ref="lyricsListRef" class="lyrics-list">
-            <div
-              v-for="(line, index) in timedLyrics"
-              :key="index"
-              class="lyric-line"
-              :class="{ 'is-section': line.isSection, 'is-active': index === activeLyricIndex }"
-              :title="lyricDuration > 0 ? '点击跳转到该行' : undefined"
-              @click="seekToLyric(index)"
-            >{{ line.text }}</div>
-          </div>
-        </div>
-      </el-popover>
-      <el-popover placement="top-end" trigger="click" :width="380" popper-class="music-playlist-popover">
-        <template #reference>
-          <el-badge :value="playlist.length" :max="99" :hidden="!playlist.length" class="player-playlist-badge">
-            <el-button circle text title="播放列表">
-              <el-icon><List /></el-icon>
-            </el-button>
-          </el-badge>
-        </template>
-        <div class="playlist-panel">
-          <div class="playlist-header">
-            <span class="playlist-title">播放列表（{{ playlist.length }} 首）</span>
-            <el-button v-if="playlist.length" link type="danger" size="small" @click="clearPlaylist">清空</el-button>
-          </div>
-          <div class="playlist-items">
-            <el-empty
-              v-if="!playlist.length"
-              description="暂无歌曲：在历史记录「更多」菜单中选择「加入播放列表」"
-              :image-size="56"
-            />
-            <div
-              v-for="(item, index) in playlist"
-              :key="`${item.id}-${index}`"
-              class="playlist-item"
-              :class="{ 'is-current': track && String(item.id) === String(track.id) }"
-              @click="playPlaylistItem(item)"
-            >
-              <span class="playlist-index">{{ index + 1 }}</span>
-              <div class="playlist-item-info">
-                <div class="playlist-item-name">{{ item.name || `曲目 #${item.id}` }}</div>
-                <div class="playlist-item-meta">
-                  <span v-if="item.durationSec">{{ item.durationSec }} 秒</span>
-                  <span v-if="item.createTime">{{ formatDateTime(item.createTime) }}</span>
-                </div>
-              </div>
-              <el-button link type="danger" title="从播放列表移除" @click.stop="removeAt(index)">
-                <el-icon><CircleClose /></el-icon>
-              </el-button>
-            </div>
-          </div>
-        </div>
-      </el-popover>
-      <el-button circle text title="收起播放器" @click="toggleCollapsed">
-        <el-icon><ArrowDown /></el-icon>
-      </el-button>
-      <el-button circle text title="关闭播放器" @click="handleClose">
-        <el-icon><CircleClose /></el-icon>
-      </el-button>
+      <span class="player-time player-duration">{{ formatTime(duration) }}</span>
     </div>
   </div>
 </template>
@@ -188,7 +404,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowDown, ArrowRight, CircleClose, DArrowLeft, DArrowRight, Document, Headset, List, Loading, RefreshRight, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { ArrowDown, CircleClose, Clock, Close, Document, FolderAdd, FullScreen, Headset, List, Loading, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { useRouter } from 'vue-router'
 import { musicHistoryDetail } from '@/api'
 import { useUserStore } from '@/stores/user'
 import { useMusicPlayerStore } from '@/stores/musicPlayer'
@@ -202,6 +419,12 @@ export interface MusicPlayerTrack {
   durationSec?: number
   createTime?: string
   audioFormat?: string
+  /** 歌曲主题（历史记录随生成保存，空表示未选择） */
+  theme?: string
+  /** 歌曲情绪（历史记录随生成保存，空表示未选择） */
+  mood?: string
+  /** 音乐风格（生成时选择，空表示未选择） */
+  style?: string
   /** 歌词文本：历史列表/详情接口随记录返回；空字符串表示纯音乐；缺省时按需请求详情接口 */
   lyrics?: string
 }
@@ -215,6 +438,9 @@ const emit = defineEmits<{
 
 /** 全局播放器 store：组件挂载时把自身方法注册进去，供页面跨路由调用 */
 const musicPlayerStore = useMusicPlayerStore()
+
+/** 路由：点击歌名跳转音乐生成页查看曲目详情 */
+const router = useRouter()
 
 const VOLUME_STORAGE_KEY = 'crawler-music-player-volume'
 const PLAYLIST_STORAGE_KEY = 'crawler-music-playlist'
@@ -259,6 +485,99 @@ const persistPlaylist = () => {
   } catch {
     // 存储失败不影响播放（如隐私模式）
   }
+}
+
+/* ---------------------------------------- 播放历史（仅本机保存） ---------------------------------------- */
+
+const HISTORY_STORAGE_KEY = 'crawler-music-play-history'
+/** 历史上限（按曲目去重）：超出后淘汰最久未播放的 */
+const PLAY_HISTORY_LIMIT = 100
+
+/** 播放历史条目：曲目信息 + 最近播放时间（epoch ms）+ 累计播放次数 */
+interface PlayHistoryItem extends MusicPlayerTrack {
+  playedAt: number
+  playCount: number
+}
+
+const loadStoredHistory = (): PlayHistoryItem[] => {
+  try {
+    const raw = localStorage.getItem(HISTORY_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter(item => item && item.id != null && Number.isFinite(Number(item.playedAt)))
+      .map(item => ({
+        ...item,
+        playedAt: Number(item.playedAt),
+        playCount: Math.max(1, Math.floor(Number(item.playCount) || 1))
+      }))
+  } catch {
+    return []
+  }
+}
+
+const playHistory = ref<PlayHistoryItem[]>(loadStoredHistory())
+
+const persistPlayHistory = () => {
+  try {
+    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(playHistory.value))
+  } catch {
+    // 存储失败不影响播放（如隐私模式）
+  }
+}
+
+/**
+ * 记录播放历史：同一曲目连续播放（暂停后续播/刷新续播/让位给其他标签）不重复计为新的播放，
+ * 仅在切换曲目或从头播放（含点击同一曲目重播、单曲循环重播）时记录：已有曲目置顶并累计次数，新曲目插入队首。
+ */
+let lastRecordedPlayId: string | null = null
+
+const recordPlayHistory = (track: MusicPlayerTrack | null, currentTime: number) => {
+  if (!track || track.id == null) return
+  const id = String(track.id)
+  const fromStart = currentTime < 1
+  if (lastRecordedPlayId === id && !fromStart) return
+  lastRecordedPlayId = id
+  const playedAt = Date.now()
+  const index = playHistory.value.findIndex(item => String(item.id) === id)
+  if (index >= 0) {
+    const [existing] = playHistory.value.splice(index, 1)
+    playHistory.value.unshift({ ...existing, ...track, playedAt, playCount: existing.playCount + 1 })
+  } else {
+    playHistory.value.unshift({ ...track, playedAt, playCount: 1 })
+  }
+  if (playHistory.value.length > PLAY_HISTORY_LIMIT) {
+    playHistory.value.length = PLAY_HISTORY_LIMIT
+  }
+  persistPlayHistory()
+}
+
+/** 从历史移除单条 */
+const removeHistoryAt = (index: number) => {
+  playHistory.value.splice(index, 1)
+  persistPlayHistory()
+}
+
+/** 历史条目加入播放列表：剥离历史专有字段（playedAt/playCount），复用播放列表加入逻辑（按 ID 去重 + 提示） */
+const addHistoryToPlaylist = (item: PlayHistoryItem) => {
+  addToPlaylist({
+    id: item.id,
+    name: item.name,
+    durationSec: item.durationSec,
+    createTime: item.createTime,
+    audioFormat: item.audioFormat,
+    theme: item.theme,
+    mood: item.mood,
+    style: item.style,
+    lyrics: item.lyrics
+  })
+}
+
+/** 清空播放历史 */
+const clearPlayHistory = () => {
+  playHistory.value = []
+  persistPlayHistory()
 }
 
 /** 持久化的当前曲目、播放位置与播放状态：刷新后恢复播放器用 */
@@ -495,6 +814,12 @@ watch(playing, (value) => {
   musicPlayerStore.setPlaying(value)
 }, { immediate: true })
 
+// 同步显示状态到全局 store（有曲目或播放列表 = 底栏/迷你球/全屏可见）：音乐生成等页面
+// 仅在播放器显示时，才于生成完成后「加入播放列表并接续播放新曲目」（未显示则保持隐藏）；无曲目且无列表时完全隐藏
+watch(() => !!(props.track || playlist.value.length), (value) => {
+  musicPlayerStore.setVisible(value)
+}, { immediate: true })
+
 const playerTitle = computed(() => {
   if (loading.value) return '音频加载中…'
   if (error.value) return error.value
@@ -590,16 +915,27 @@ const lyricsHint = computed(() => {
     : '歌词无时间戳，时间轴按字符权重估算；点击行可跳转'
 })
 
-/** 当前行变化时把歌词列表滚动到居中位置（仅面板打开时，避免无谓渲染） */
+/** 把歌词行滚动到可视区居中位置：基于 rect 计算，兼容滚动容器与行列表分离、列表 margin 居中等 offsetTop 参照系算偏的场景 */
+const scrollLyricLineToCenter = (container: HTMLElement | null, element: HTMLElement | undefined) => {
+  if (!container || !element) return
+  const elRect = element.getBoundingClientRect()
+  const cRect = container.getBoundingClientRect()
+  const delta = elRect.top - cRect.top - (cRect.height - elRect.height) / 2
+  container.scrollTo({ top: Math.max(0, container.scrollTop + delta), behavior: 'smooth' })
+}
+
+/** 当前行变化时把歌词滚动到居中位置：底部条歌词面板与全屏大歌词分别处理（避免无谓渲染） */
 watch(activeLyricIndex, (index) => {
-  if (!lyricsVisible.value || index < 0) return
+  if (index < 0) return
   void nextTick(() => {
-    const list = lyricsListRef.value
-    if (!list) return
-    const element = list.children[index] as HTMLElement | undefined
-    if (!element) return
-    const target = element.offsetTop - list.clientHeight / 2 + element.clientHeight / 2
-    list.scrollTo({ top: Math.max(0, target), behavior: 'smooth' })
+    if (lyricsVisible.value) {
+      const list = lyricsListRef.value
+      scrollLyricLineToCenter(list, list?.children[index] as HTMLElement | undefined)
+    }
+    if (fullscreen.value) {
+      const list = fsLyricsListRef.value
+      scrollLyricLineToCenter(fsLyricsScrollerRef.value, list?.children[index] as HTMLElement | undefined)
+    }
   })
 })
 
@@ -617,6 +953,54 @@ const seekToLyric = (index: number) => {
     lastPersistedSec = Math.floor(target)
     persistCurrent(props.track, target, playing.value)
   }
+}
+
+/* ---------------------------------------- 全屏模式 ---------------------------------------- */
+
+/** 全屏模式：整屏大歌词 + 完整控制条；优先走浏览器全屏 API（Esc 退出），被拒绝时退化为页面内覆盖层 */
+const fullscreen = ref(false)
+/** 全屏容器：浏览器全屏 API 的作用元素 */
+const fullscreenRef = ref<HTMLElement | null>(null)
+/** 全屏歌词滚动容器（overflow 所在层）与行列表容器：当前行居中滚动 */
+const fsLyricsScrollerRef = ref<HTMLElement | null>(null)
+const fsLyricsListRef = ref<HTMLElement | null>(null)
+
+/** 浏览器全屏状态变化（含用户按 Esc）：退出浏览器全屏时同步收起全屏模式 */
+const onFullscreenChange = () => {
+  if (fullscreen.value && !document.fullscreenElement) {
+    fullscreen.value = false
+  }
+}
+
+/** 退出全屏模式：内部状态复位 + 退出浏览器全屏（若处于其中） */
+const exitFullscreen = () => {
+  fullscreen.value = false
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {
+      // 全屏状态已变化时忽略
+    })
+  }
+}
+
+/** 切换全屏模式：进入时渲染全屏视图并请求浏览器全屏，随后把当前歌词行滚动到居中 */
+const toggleFullscreen = async () => {
+  if (fullscreen.value) {
+    exitFullscreen()
+    return
+  }
+  // 底部条的歌词面板若打开则收起：全屏视图内直接展示大歌词
+  lyricsVisible.value = false
+  fullscreen.value = true
+  await nextTick()
+  if (fullscreenRef.value?.requestFullscreen) {
+    try {
+      await fullscreenRef.value.requestFullscreen()
+    } catch {
+      // 浏览器拒绝全屏（权限/策略）：保持页面内整屏覆盖层
+    }
+  }
+  const list = fsLyricsListRef.value
+  scrollLyricLineToCenter(fsLyricsScrollerRef.value, list?.children[activeLyricIndex.value] as HTMLElement | undefined)
 }
 
 /** 切换曲目：直接交给 <audio> 流式加载（渐进播放 + Range 续传），不再预先下载完整文件。 */
@@ -721,6 +1105,7 @@ const onPlay = () => {
   if (isPrimary.value) postPlayerMessage({ t: 'play', id: TAB_ID, track: props.track })
   if (props.track) {
     persistCurrent(props.track, currentTime.value, true)
+    recordPlayHistory(props.track, audioRef.value?.currentTime ?? currentTime.value)
   }
 }
 
@@ -872,6 +1257,14 @@ const handleClose = () => {
   clearPlaylist()
 }
 
+/** 点击歌名：携带 ?detail=<id> 跳转音乐生成页打开曲目详情抽屉；全屏状态下先退出全屏（抽屉挂 body，会被全屏元素遮挡）。 */
+const openTrackDetail = () => {
+  const track = props.track
+  if (!track) return
+  if (fullscreen.value) exitFullscreen()
+  void router.push({ path: '/ai-music', query: { detail: String(track.id) } })
+}
+
 defineExpose({ restart, addToPlaylist, removeFromPlaylist })
 
 // 在 watch 的 immediate 运行前读取持久化的当前曲目，供 onMounted 恢复
@@ -911,6 +1304,7 @@ const onPageHideBroadcast = () => {
 
 onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
   // 注册播放器方法到全局 store，页面（如音乐生成）通过 store 调用播放/播放列表操作
   musicPlayerStore.registerControls({ restart, addToPlaylist, removeFromPlaylist })
   // 跨标签单例：建立 BroadcastChannel 监听其他标签的播放协调；页面隐藏/关闭前通知其他标签
@@ -933,9 +1327,16 @@ onBeforeUnmount(() => {
   audioRef.value?.pause()
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('pagehide', onPageHideBroadcast)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {
+      // 卸载时全屏状态已变化时忽略
+    })
+  }
   stopGestureResume()
   musicPlayerStore.registerControls(null)
   musicPlayerStore.setPlaying(false)
+  musicPlayerStore.setVisible(false)
   // 跨标签单例：卸载前通知其他标签（清除「正在其他窗口播放」提示）并释放通道
   broadcastStopped()
   if (restoreProbeTimer) clearTimeout(restoreProbeTimer)
@@ -953,14 +1354,29 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 全局播放器底栏：Layout.vue 中 el-main 的兄弟节点，固定在内容区底部，不随页面内容滚动 */
 .music-player {
-  display: flex;
+  /* 左列歌曲信息 + 右侧播放控制，进度条全宽居底 */
+  display: grid;
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 20px;
+  row-gap: 8px;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  padding: 12px 16px;
+  padding: 10px 16px;
   border-top: 1px solid var(--chrome-line);
   background: var(--el-bg-color-overlay);
   box-shadow: var(--el-box-shadow-lighter);
+}
+
+/* 进度条：底部整行（跨两列，出血撑满屏幕两缘） */
+.player-progress-row {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  /* 出血：抵消底栏左右 16px 内边距（移动端媒体查询内以 -10px 覆盖） */
+  margin-inline: -16px;
 }
 
 /* 收起态：整体缩小为右下角悬浮方框，点击展开 */
@@ -989,24 +1405,226 @@ onBeforeUnmount(() => {
   transform: translateY(-2px);
 }
 
-/* 播放模式按钮：单曲循环时右上角加「1」角标 */
-.player-mode-btn {
+/* 全屏模式：整屏覆盖层；元素本身请求浏览器全屏时即全屏根节点，API 被拒绝时固定覆盖视口 */
+.music-player-fullscreen {
+  /* --fs-pad-x：水平内边距；进度条全宽出血的负边距跟随该变量，任何断点都与内边距一致 */
+  --fs-pad-x: clamp(16px, 6vw, 96px);
+  position: fixed;
+  inset: 0;
+  z-index: 2400;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 22px var(--fs-pad-x) calc(22px + env(safe-area-inset-bottom));
+  background: var(--el-bg-color-overlay);
+  box-shadow: var(--el-box-shadow-lighter);
+}
+
+.fs-header {
   position: relative;
+  flex: none;
+  width: 100%;
+  text-align: center;
 }
 
-.mode-one {
-  position: absolute;
-  top: 3px;
-  right: 5px;
-  font-size: 9px;
+.fs-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--el-text-color-primary);
+  font-size: 22px;
   font-weight: 700;
-  line-height: 1;
-  color: var(--el-color-primary);
-  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
+/* 全屏歌名同样可点击打开曲目详情（先退出全屏再跳转） */
+.fs-title.is-clickable {
+  cursor: pointer;
+}
+
+.fs-title.is-clickable:hover {
+  color: var(--el-color-primary);
+}
+
+.fs-sub {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  margin-top: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.fs-exit {
+  position: absolute;
+  top: -4px;
+  right: 0;
+}
+
+/* 歌词区：可滚动；行数少时 margin:auto 让内容整体垂直居中，行数多时不影响从顶部完整滚动 */
+.fs-lyrics {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.fs-lyrics-list {
+  margin: auto 0;
+  padding: 16px 0;
+}
+
+.fs-state {
+  margin: auto 0;
+  padding: 36px 0;
+  color: var(--el-text-color-secondary);
+  font-size: 15px;
+  text-align: center;
+}
+
+.fs-lyric-line {
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--el-text-color-regular);
+  font-size: 17px;
+  line-height: 1.6;
+  text-align: center;
+  white-space: pre-wrap;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.fs-lyric-line:hover {
+  background: var(--el-fill-color-light);
+}
+
+/* 段落标记（[主歌] 等）：弱化展示 */
+.fs-lyric-line.is-section {
+  color: var(--el-text-color-secondary);
+  font-size: 14px;
+}
+
+/* 当前行：主题色高亮放大 */
+.fs-lyric-line.is-active {
+  color: var(--el-color-primary);
+  font-size: 21px;
+  font-weight: 700;
+  background: rgba(var(--el-color-primary-rgb), 0.08);
+}
+
+.fs-controls {
+  flex: none;
+  width: 100%;
+  max-width: 860px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 全屏进度行：出血撑满屏幕两缘（负边距抵消容器水平内边距变量） */
+.fs-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-inline: calc(-1 * var(--fs-pad-x));
+}
+
+.fs-progress {
+  flex: 1 1 0;
+  min-width: 60px;
+}
+
+/* 全屏按钮行：传输区居中列、音量靠右列（两端 1fr 保证播放按钮水平居中） */
+.fs-buttons {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+/* 传输区（上一首/播放/下一首/模式）：居中列 */
+.fs-transport {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 音量组：靠右列 */
+.fs-vol {
+  grid-column: 3;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fs-volume {
+  flex: none;
+  width: 90px;
+}
+
+@media (max-width: 767px) {
+  .music-player-fullscreen {
+    --fs-pad-x: 14px;
+    gap: 10px;
+    padding: 14px var(--fs-pad-x) calc(14px + env(safe-area-inset-bottom));
+  }
+
+  .fs-title {
+    font-size: 18px;
+  }
+
+  .fs-sub {
+    font-size: 12px;
+  }
+
+  .fs-lyric-line {
+    padding: 7px 10px;
+    font-size: 15px;
+  }
+
+  .fs-lyric-line.is-active {
+    font-size: 17px;
+  }
+
+  .fs-volume {
+    width: 70px;
+  }
+}
+
+/* 播放控制自定义图标（上一首/下一首/播放模式）：统一 18px，颜色跟随按钮文字色 */
+.player-svg-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+/* 播放模式按钮：列表循环/单曲循环时主题色高亮，一眼区分当前模式 */
+.player-mode-btn.is-loop-active {
+  color: var(--el-color-primary);
+}
+
+/* 主播放按钮：柔和主题色投影，突出视觉层级 */
+.player-play-btn {
+  box-shadow: 0 4px 12px rgba(var(--el-color-primary-rgb), 0.35);
+}
+
+/* 歌曲信息：左侧独立一列（宽上限 300px，歌名超长省略号） */
 .player-info {
-  flex: 0 1 240px;
+  grid-column: 1;
+  grid-row: 1;
   min-width: 0;
 }
 
@@ -1015,11 +1633,20 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   color: var(--el-text-color-primary);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 歌名可点击：打开曲目详情抽屉，悬停主题色提示 */
+.player-title.is-clickable {
+  cursor: pointer;
+}
+
+.player-title.is-clickable:hover {
+  color: var(--el-color-primary);
 }
 
 .player-sub {
@@ -1031,16 +1658,52 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
+/* 创作信息键值分明：标签小一次号、次级色弱化，值用常规色突出；风格为主项，值再加粗 */
+.sub-label {
+  margin-right: 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+}
+
+.sub-value {
+  color: var(--el-text-color-regular);
+}
+
+.sub-style .sub-value {
+  font-weight: 600;
+}
+
 .remote-hint {
   color: var(--el-color-primary);
 }
 
+/* 播放控制：右上单元格——传输区居中列，音量/分隔线/功能图标占右侧列（两端 1fr 保证播放按钮始终水平居中） */
 .player-controls {
-  flex: 1 1 320px;
-  display: flex;
+  grid-column: 2;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: 1fr auto auto auto auto 1fr;
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+/* 传输区（上一首/播放/下一首/模式）：居中列 */
+.player-transport {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 音量组靠右：左侧播放控制与右侧音量/功能图标自然分隔 */
+.player-controls .player-vol-group {
+  margin-left: auto;
+}
+
+/* 按钮保持自然尺寸：防止被进度条挤压变形、图标溢出叠到相邻元素上 */
+.player-controls :deep(.el-button) {
+  flex: none;
 }
 
 .player-time {
@@ -1052,8 +1715,9 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
+/* 进度条 flex-basis 置 0：el-slider 自带 width:100%，若以 auto 为基准会抢占整行空间，把同行按钮挤到重叠 */
 .player-progress {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 120px;
 }
 
@@ -1065,6 +1729,36 @@ onBeforeUnmount(() => {
 .player-volume {
   flex: none;
   width: 90px;
+}
+
+/* 右侧控件分组：细线分隔「进度 / 音量 / 功能图标」三个区块，组内间距收紧、布局更整洁 */
+.player-divider {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  /* 左右留白叠加在控制条 gap 之上，让分隔线与相邻元素保持舒适距离 */
+  margin: 0 6px;
+  background: var(--chrome-line);
+}
+
+.player-vol-group {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.player-aux-group {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+/* 关闭按钮：悬停变危险色，提示「停止并清空」操作 */
+.player-close-btn:hover {
+  color: var(--el-color-danger);
 }
 
 .player-playlist-badge {
@@ -1211,5 +1905,103 @@ onBeforeUnmount(() => {
   color: var(--el-color-primary);
   font-weight: 600;
   background: rgba(var(--el-color-primary-rgb), 0.08);
+}
+
+@media (max-width: 767px), (max-height: 767px) and (max-width: 1023px) {
+  .music-player {
+    /* 移动端：退回单列堆叠（信息 → 控制 → 进度） */
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
+    gap: 6px;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .player-title {
+    font-size: 14px;
+  }
+
+  .player-sub {
+    min-height: 0;
+    margin-top: 0;
+  }
+
+  .player-sub > span:not(.remote-hint) {
+    display: none;
+  }
+
+  .player-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  /* 移动端：传输区与功能图标各占一整行并居中（播放按钮始终居中，不再随机换行） */
+  .player-transport {
+    flex: 1 1 100%;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .player-aux-group {
+    flex: 1 1 100%;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  .player-controls :deep(.el-button) {
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+  }
+
+  .player-controls :deep(.el-badge) {
+    flex: 0 0 40px;
+  }
+
+  .player-progress {
+    flex: 1 1 80px;
+    min-width: 80px;
+  }
+
+  /* 移动端：进度条行撑满整屏宽（负外边距抵消底栏左右内边距），滑块随宽度撑开 */
+  .player-progress-row {
+    margin-inline: -10px;
+  }
+
+  /* 移动端：隐藏两端时长标签，滑块独占整行、占满 100% 宽度 */
+  .player-progress-row .player-time {
+    display: none;
+  }
+
+  .player-divider {
+    display: none;
+  }
+
+  /* 移动端隐藏音量：实体音量键即媒体音量，腾出横向空间 */
+  .player-controls .player-vol-group {
+    display: none;
+  }
+
+  .music-player-mini {
+    right: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+}
+
+:global(.music-lyrics-popover),
+:global(.music-playlist-popover) {
+  max-width: calc(100vw - 20px) !important;
+}
+
+@media (max-width: 767px), (max-height: 767px) and (max-width: 1023px) {
+  :global(.music-lyrics-popover),
+  :global(.music-playlist-popover) {
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+  }
 }
 </style>

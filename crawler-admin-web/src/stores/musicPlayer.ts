@@ -20,6 +20,10 @@ export const useMusicPlayerStore = defineStore('musicPlayer', () => {
   /** 当前是否正在播放：MusicPlayer 同步自身播放状态；页面据此判断播放器是否空闲（无曲目或已暂停） */
   const isPlaying = ref(false)
 
+  /** 播放器当前是否显示（有可见界面：底栏/迷你球/全屏，即有曲目或播放列表）；无曲目且无列表时完全隐藏。
+   *  音乐生成等页面据此决定「生成完成后是否仅在播放器显示时才加入播放列表并接续播放新曲目」（未显示则保持隐藏） */
+  const visible = ref(false)
+
   /** 播放器组件注册的方法集合（组件未挂载时为 null） */
   let controls: MusicPlayerControls | null = null
 
@@ -31,6 +35,11 @@ export const useMusicPlayerStore = defineStore('musicPlayer', () => {
   /** 同步播放器播放状态（MusicPlayer 在播放/暂停变化时调用） */
   const setPlaying = (value: boolean) => {
     isPlaying.value = value
+  }
+
+  /** 同步播放器显示状态（MusicPlayer 在曲目/播放列表变化时调用） */
+  const setVisible = (value: boolean) => {
+    visible.value = value
   }
 
   /** 播放曲目：当前曲目则从头播放，否则切换曲目 */
@@ -62,5 +71,5 @@ export const useMusicPlayerStore = defineStore('musicPlayer', () => {
     currentTrack.value = null
   }
 
-  return { currentTrack, isPlaying, setPlaying, registerControls, play, setTrack, addToPlaylist, removeFromPlaylist, clearTrack }
+  return { currentTrack, isPlaying, visible, setPlaying, setVisible, registerControls, play, setTrack, addToPlaylist, removeFromPlaylist, clearTrack }
 })

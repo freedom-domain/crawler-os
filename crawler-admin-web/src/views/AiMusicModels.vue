@@ -33,16 +33,20 @@
               <el-table-column label="接口风格" min-width="150" show-overflow-tooltip>
                 <template #default="{ row }">{{ apiStyleLabel(row.apiStyle) }}</template>
               </el-table-column>
-              <el-table-column label="供应商" min-width="200" show-overflow-tooltip>
+              <el-table-column label="供应商 / 服务地址" min-width="240">
                 <template #default="{ row }">
-                  <span v-if="row.providerName">{{ row.providerName }}</span>
-                  <el-tooltip
-                    v-else
-                    :content="`未关联供应商，当前直接使用档案内服务地址：${row.baseUrl || '（无）'}`"
-                    placement="top"
-                  >
-                    <span class="unlinked-provider">未关联</span>
-                  </el-tooltip>
+                  <!-- 地址行始终显示当前生效地址：关联供应商时为供应商地址快照，未关联（种子/历史档案）时为档案内地址 -->
+                  <div class="provider-cell">
+                    <el-tooltip
+                      v-if="!row.providerName"
+                      content="未关联供应商，当前直接使用档案内服务地址"
+                      placement="top"
+                    >
+                      <span class="unlinked-provider">未关联</span>
+                    </el-tooltip>
+                    <span v-else class="provider-cell-name">{{ row.providerName }}</span>
+                    <span class="provider-cell-url" :title="row.baseUrl || ''">{{ row.baseUrl || '—' }}</span>
+                  </div>
                 </template>
               </el-table-column>
               <el-table-column prop="model" label="模型名称" min-width="160" show-overflow-tooltip />
@@ -235,7 +239,8 @@ interface MusicProtocol {
   id: number
   name: string
   apiStyle: string
-  providerId?: number
+  /** 供应商 ID：统一为字符串（与供应商列表 id 同型，保证编辑回显时下拉能匹配） */
+  providerId?: string
   providerName?: string
   /** 未关联供应商的档案（启动种子/历史档案）直接使用自身地址 */
   baseUrl?: string
@@ -345,7 +350,7 @@ const loadProtocols = async () => {
         id: Number(item.id),
         name: item.name || '',
         apiStyle: item.apiStyle || 'acestep15',
-        providerId: item.providerId != null ? Number(item.providerId) : undefined,
+        providerId: item.providerId != null ? String(item.providerId) : undefined,
         providerName: item.providerName || '',
         baseUrl: item.baseUrl || '',
         model: item.model || '',
@@ -372,7 +377,9 @@ const loadProtocols = async () => {
 const loadProviders = async () => {
   try {
     const response: any = await getModelProviders()
-    if (response) providers.value = response.data || []
+    // 供应商 id 统一为字符串：后端主键按字符串下发（新版），旧构建可能下发数字，
+    // 归一化后与 form.providerId（字符串）同型，保证编辑回显与 selectedProvider 匹配
+    if (response) providers.value = (response.data || []).map((p: any) => ({ ...p, id: String(p.id) }))
   } catch {
     // 请求拦截器已提示错误
   }
@@ -393,7 +400,7 @@ const openEdit = (protocol: MusicProtocol) => {
   Object.assign(form, {
     name: protocol.name,
     apiStyle: protocol.apiStyle,
-    providerId: protocol.providerId != null ? String(protocol.providerId) : '',
+    providerId: protocol.providerId ?? '',
     model: protocol.model,
     apiKey: '',
     clearApiKey: false,
@@ -491,7 +498,7 @@ const toggleEnabled = async (protocol: MusicProtocol) => {
     const response: any = await updateMusicProtocol(protocol.id, {
       name: protocol.name,
       apiStyle: protocol.apiStyle,
-      providerId: String(protocol.providerId),
+      providerId: protocol.providerId,
       model: protocol.model,
       enabled: protocol.enabled
     })
@@ -536,7 +543,7 @@ const setDefaultModel = async (protocol: MusicProtocol) => {
     const response: any = await updateMusicProtocol(protocol.id, {
       name: protocol.name,
       apiStyle: protocol.apiStyle,
-      providerId: protocol.providerId != null ? String(protocol.providerId) : '',
+      providerId: protocol.providerId ?? '',
       model: protocol.model,
       enabled: protocol.enabled,
       defaultModel: true
@@ -579,6 +586,9 @@ onMounted(() => {
 .drawer-title { font-size: 16px; font-weight: 600; color: var(--ink-900); }
 .drawer-footer { display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
 .unlinked-provider { color: var(--ink-500); cursor: default; }
+.provider-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.provider-cell-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.provider-cell-url { color: var(--ink-500); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 680px) {
   .card-header { flex-direction: column; }
   .form-grid, .model-filters { grid-template-columns: 1fr; }

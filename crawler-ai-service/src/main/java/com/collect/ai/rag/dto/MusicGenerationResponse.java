@@ -15,6 +15,10 @@ public class MusicGenerationResponse {
     private String modelName;
     /** 音乐风格（生成时选择，空字符串表示未选择） */
     private String style;
+    /** 歌曲主题（生成配置/自动生成任务选定，空字符串表示未选择） */
+    private String theme;
+    /** 歌曲情绪（生成配置/自动生成任务选定，空字符串表示未选择） */
+    private String mood;
     private String prompt;
     private String lyrics;
     private Integer durationSec;
@@ -25,6 +29,8 @@ public class MusicGenerationResponse {
     private String language;
     /** 生成状态：GENERATING=生成中，COMPLETED=已完成 */
     private String status;
+    /** 生成方式：MANUAL=手动生成，TASK=自动生成任务（定时触发/立即运行） */
+    private String genSource;
     private String audioFormat;
     private Long audioSize;
     private Integer sampleRate;

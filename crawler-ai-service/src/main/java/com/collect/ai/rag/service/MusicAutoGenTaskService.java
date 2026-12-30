@@ -277,6 +277,9 @@ public class MusicAutoGenTaskService {
             MusicGenerateRequest request = new MusicGenerateRequest();
             request.setName(StringUtils.hasText(assist.getName()) ? assist.getName() : task.getName());
             request.setStyle(style);
+            // 主题/情绪继承任务选择（「随机」已解析为实际值），随生成记录保存
+            request.setTheme(theme);
+            request.setMood(mood);
             // 风格描述：优先用 AI 创作结果，AI 未返回时回退任务的补充描述
             request.setPrompt(StringUtils.hasText(assist.getDescription()) ? assist.getDescription() : task.getPrompt());
             request.setLyrics(assist.getLyrics());
@@ -284,7 +287,8 @@ public class MusicAutoGenTaskService {
             request.setLanguage(task.getLanguage());
             request.setProtocolId(task.getProtocolId());
             request.setSeed(seed);
-            MusicGenerationResponse generation = musicGenerationService.generate(task.getUserId(), request);
+            MusicGenerationResponse generation = musicGenerationService.generate(
+                    task.getUserId(), request, MusicGenerationService.SOURCE_TASK);
             run.setGenerationId(generation == null ? null : generation.getId());
             run.setStatus(RUN_SUCCESS);
         } catch (RuntimeException e) {

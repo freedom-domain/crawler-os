@@ -1,6 +1,8 @@
 <template>
   <el-container :class="['layout', { 'is-mobile': mobile }]">
     <el-overlay v-if="mobile && drawerOpen" class="drawer-mask" @click="drawerOpen = false" />
+    <!-- 主体区：侧边栏 + 内容列（行布局）；全局播放器条置于其下、横跨整个窗口 -->
+    <el-container class="layout-body">
     <el-aside :width="menuCollapsed ? '72px' : '236px'" :class="['aside', { 'is-collapsed': menuCollapsed, 'is-mobile': mobile, 'is-open': drawerOpen }]">
       <div class="logo">
         <img class="logo-mark" src="/crawleros-icon.svg" alt="" />
@@ -115,14 +117,15 @@
           </keep-alive>
         </router-view>
       </el-main>
-
-      <!-- 全局音乐播放器：内容区底部的常驻底栏，始终可见、不随页面内容滚动；无曲目且无播放列表时自动隐藏 -->
-      <MusicPlayer
-        :track="musicPlayerStore.currentTrack"
-        @clear="musicPlayerStore.clearTrack()"
-        @track-change="musicPlayerStore.setTrack"
-      />
     </el-container>
+    </el-container>
+
+    <!-- 全局音乐播放器：全宽常驻底栏（独立于侧边栏、横跨整个窗口底部），始终可见、不随页面内容滚动；无曲目且无播放列表时自动隐藏 -->
+    <MusicPlayer
+      :track="musicPlayerStore.currentTrack"
+      @clear="musicPlayerStore.clearTrack()"
+      @track-change="musicPlayerStore.setTrack"
+    />
   </el-container>
 </template>
 
@@ -514,8 +517,10 @@ const handleCommand = async (cmd: string) => {
 </script>
 
 <style scoped>
-.layout { width: 100%; height: 100%; min-width: 960px; }
-.layout > :deep(.el-container) { height: 100%; min-height: 0; overflow: hidden; }
+/* 外层纵向：主体区（侧边栏 + 内容）在上、全宽播放器条在下 */
+.layout { width: 100%; height: 100%; min-width: 960px; flex-direction: column; }
+/* 主体区占满播放器条以外的全部高度（flex 填充，min-height 0 允许内容区内部滚动） */
+.layout > :deep(.el-container) { flex: 1; min-height: 0; overflow: hidden; }
 .aside {
   display: flex;
   flex-direction: column;

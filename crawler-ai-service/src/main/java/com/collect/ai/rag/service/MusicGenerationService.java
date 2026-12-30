@@ -63,6 +63,8 @@ public class MusicGenerationService {
     private static final int MAX_NAME_LENGTH = 128;
     /** 音乐风格字段长度上限（与名称一致，风格下拉的选项均远小于该值） */
     private static final int MAX_STYLE_LENGTH = 128;
+    /** 主题/情绪字段长度上限（与风格一致，主题/情绪下拉的选项均远小于该值） */
+    private static final int MAX_THEME_MOOD_LENGTH = 128;
     /** 未填写名称时，按风格描述前 N 个字符自动生成默认名称 */
     private static final int DEFAULT_NAME_PROMPT_LIMIT = 30;
     private static final int MAX_INFERENCE_STEPS = 50;
@@ -109,6 +111,11 @@ public class MusicGenerationService {
     /** 生成状态：已完成 */
     public static final String STATUS_COMPLETED = "COMPLETED";
 
+    /** 生成方式：手动生成（生成表单/再次生成） */
+    public static final String SOURCE_MANUAL = "MANUAL";
+    /** 生成方式：自动生成任务（定时触发/立即运行） */
+    public static final String SOURCE_TASK = "TASK";
+
     private final AiMusicGenerationMapper generationMapper;
     private final MinioClient minioClient;
     private final MusicProtocolService musicProtocolService;
@@ -130,8 +137,14 @@ public class MusicGenerationService {
         return thread;
     });
 
-    /** 提交一次音乐生成：校验参数并落库占位，生成任务在后台线程执行，请求立即返回。 */
+    /** 提交一次音乐生成（手动生成入口：生成表单/再次生成）：生成方式记为 MANUAL。 */
     public MusicGenerationResponse generate(Long userId, MusicGenerateRequest request) {
+        return generate(userId, request, SOURCE_MANUAL);
+    }
+
+    /** 提交一次音乐生成：校验参数并落库占位，生成任务在后台线程执行，请求立即返回。
+     *  genSource 为生成方式：MANUAL=手动生成，TASK=自动生成任务（定时触发/立即运行）；空值回退 MANUAL。 */
+    public MusicGenerationResponse generate(Long userId, MusicGenerateRequest request, String genSource) {
         if (request == null) {
             throw new BizException("请提供音乐生成参数");
         }
@@ -199,6 +212,15 @@ public class MusicGenerationService {
         if (style.length() > MAX_STYLE_LENGTH) {
             throw new BizException("音乐风格不能超过 " + MAX_STYLE_LENGTH + " 个字符");
         }
+        // 主题/情绪继承生成配置（一键生成选定）或自动生成任务选择，随记录保存
+        String theme = request.getTheme() == null ? "" : request.getTheme().trim();
+        if (theme.length() > MAX_THEME_MOOD_LENGTH) {
+            throw new BizException("歌曲主题不能超过 " + MAX_THEME_MOOD_LENGTH + " 个字符");
+        }
+        String mood = request.getMood() == null ? "" : request.getMood().trim();
+        if (mood.length() > MAX_THEME_MOOD_LENGTH) {
+            throw new BizException("歌曲情绪不能超过 " + MAX_THEME_MOOD_LENGTH + " 个字符");
+        }
         MusicServiceProfile profile = new MusicServiceProfile(
                 protocol.getApiStyle(), protocol.getBaseUrl(), protocol.getModel(), protocol.getApiKey(),
                 protocol.getAudioFormat());
@@ -210,6 +232,8 @@ public class MusicGenerationService {
         record.setName(name);
         record.setModelName(profile.model());
         record.setStyle(style);
+        record.setTheme(theme);
+        record.setMood(mood);
         record.setPrompt(prompt);
         record.setLyrics(lyrics);
         record.setDurationSec(durationSec);
@@ -219,6 +243,7 @@ public class MusicGenerationService {
         record.setLoopDepth(loopDepth);
         record.setLanguage(language);
         record.setStatus(STATUS_QUEUED);
+        record.setGenSource(genSource == null ? SOURCE_MANUAL : genSource);
         record.setCreateTime(now);
         record.setUpdateTime(now);
         generationMapper.insert(record);
@@ -898,6 +923,8 @@ public class MusicGenerationService {
         response.setName(record.getName());
         response.setModelName(record.getModelName());
         response.setStyle(record.getStyle());
+        response.setTheme(record.getTheme());
+        response.setMood(record.getMood());
         response.setPrompt(record.getPrompt());
         response.setLyrics(record.getLyrics());
         response.setDurationSec(record.getDurationSec());
@@ -907,6 +934,7 @@ public class MusicGenerationService {
         response.setLoopDepth(record.getLoopDepth());
         response.setLanguage(record.getLanguage());
         response.setStatus(record.getStatus());
+        response.setGenSource(record.getGenSource());
         response.setAudioFormat(record.getAudioFormat());
         response.setAudioSize(record.getAudioSize());
         response.setSampleRate(record.getSampleRate());
