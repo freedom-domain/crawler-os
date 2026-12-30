@@ -72,8 +72,8 @@
             <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
           </el-table-column>
           <el-table-column prop="modelName" label="模型" width="140" show-overflow-tooltip resizable />
-          <el-table-column prop="durationSec" label="时长" width="80" align="center" resizable>
-            <template #default="{ row }">{{ formatDuration(row.durationSec) }}</template>
+          <el-table-column prop="durationSec" label="时长" width="150" align="center" resizable>
+            <template #default="{ row }">{{ formatDurationDetail(row.durationSec) }}</template>
           </el-table-column>
           <el-table-column prop="audioFormat" label="格式" width="80" align="center" resizable>
             <template #default="{ row }">{{ isPendingStatus(row.status) ? '—' : String(row.audioFormat || 'wav').toUpperCase() }}</template>
@@ -191,7 +191,7 @@
             </div>
             <div class="run-detail-field">
               <span class="run-detail-label">时长</span>
-              <span class="run-detail-value">{{ detailRecord.durationSec }} 秒</span>
+              <span class="run-detail-value">{{ formatDurationDetail(detailRecord.durationSec) }}</span>
             </div>
             <div class="run-detail-field">
               <span class="run-detail-label">语言</span>
@@ -1766,7 +1766,7 @@ const checkNewRecords = async () => {
 
 const removeRecord = async (record: any) => {
   const ok = await confirm(
-    `确定删除 ${formatDateTime(record.createTime)} 的生成记录吗？对应音频文件也会删除。`,
+    `确定删除歌曲「${record.name || `曲目 #${record.id}`}」（${formatDateTime(record.createTime)}）吗？对应音频文件也会删除。`,
     { danger: true }
   )
   if (!ok) return
@@ -1796,8 +1796,11 @@ const handleSelectionChange = (rows: any[]) => {
  *  清理播放器关联状态与被删任务的轮询跟踪 → 刷新列表（当前页被删空且非首页时回退一页）。 */
 const handleBatchDelete = async () => {
   if (!selectedRows.value.length) return
+  // 确认提示列出选中歌曲名称（超过 10 首截断，避免提示过长）
+  const names = selectedRows.value.map(row => row.name || `曲目 #${row.id}`)
+  const nameText = names.length > 10 ? `${names.slice(0, 10).join('、')} 等` : names.join('、')
   const ok = await confirm(
-    `确定删除选中的 ${selectedRows.value.length} 条生成记录吗？对应音频与歌词文件也会删除。`,
+    `确定删除选中的 ${selectedRows.value.length} 条生成记录吗？\n${nameText}\n对应音频与歌词文件也会删除。`,
     { title: '批量删除', danger: true }
   )
   if (!ok) return
@@ -1893,6 +1896,14 @@ const formatDuration = (seconds: any) => {
   const secs = total % 60
   if (mins === 0) return `${secs}s`
   return `${mins}分${String(secs).padStart(2, '0')}秒`
+}
+
+/** 曲目详情时长展示：分秒 + 括号保留原秒数（如 3分20秒（200 秒））；不足 1 分钟只显示秒数 */
+const formatDurationDetail = (seconds: any) => {
+  const total = Math.round(Number(seconds || 0))
+  if (!Number.isFinite(total) || total <= 0) return '—'
+  if (total < 60) return `${total} 秒`
+  return `${formatDuration(total)}（${total} 秒）`
 }
 
 /** 格式化生成耗时：不足 1 秒按毫秒、不足 1 分钟按秒、1 分钟及以上按「X 分 Y 秒」；生成中（0）由列模板显示「—」 */
