@@ -62,7 +62,7 @@
       <el-table-column prop="crawlTime" label="收藏时间" min-width="180" resizable>
         <template #default="{ row }">{{ formatDateTime(row.crawlTime) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="50" fixed="right" align="center" resizable>
+      <el-table-column label="操作" width="70" fixed="right" align="center" resizable>
         <template #default="{ row }">
           <el-dropdown trigger="click" @command="(cmd: string) => handleFavoriteCommand(cmd, row)">
             <el-button link size="small" class="action-more-btn"><el-icon><MoreFilled /></el-icon></el-button>
