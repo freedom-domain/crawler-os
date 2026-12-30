@@ -49,6 +49,92 @@
         <span v-else>共 {{ playlist.length }} 首，点击播放从列表首曲开始</span>
         <span v-if="remotePlaying" class="remote-hint">正在其他窗口播放</span>
       </div>
+      <!-- 全屏播放历史/播放列表面板：teleported=false 使弹层渲染在全屏元素内部（浏览器全屏时挂载到 body 的弹层不可见） -->
+      <div class="fs-aux-group">
+        <el-popover placement="bottom-end" trigger="click" :width="380" :teleported="false" popper-class="music-playlist-popover">
+          <template #reference>
+            <el-button circle text title="播放历史（仅本机保存）">
+              <el-icon><Clock /></el-icon>
+            </el-button>
+          </template>
+          <div class="playlist-panel">
+            <div class="playlist-header">
+              <span class="playlist-title">播放历史（{{ playHistory.length }} 首）</span>
+              <el-button v-if="playHistory.length" link type="danger" size="small" @click="clearPlayHistory">清空</el-button>
+            </div>
+            <div class="playlist-items">
+              <el-empty
+                v-if="!playHistory.length"
+                description="暂无播放历史：播放歌曲后会记录在这里（仅保存在本机浏览器）"
+                :image-size="56"
+              />
+              <div
+                v-for="(item, index) in playHistory"
+                :key="`${item.id}-${index}`"
+                class="playlist-item"
+                :class="{ 'is-current': track && String(item.id) === String(track.id) }"
+                @click="playPlaylistItem(item)"
+              >
+                <span class="playlist-index">{{ index + 1 }}</span>
+                <div class="playlist-item-info">
+                  <div class="playlist-item-name">{{ item.name || `曲目 #${item.id}` }}</div>
+                  <div class="playlist-item-meta">
+                    <span>{{ formatDateTime(item.playedAt) }}</span>
+                    <span v-if="item.playCount > 1">播放 {{ item.playCount }} 次</span>
+                  </div>
+                </div>
+                <el-button link type="primary" title="加入播放列表" @click.stop="addHistoryToPlaylist(item)">
+                  <el-icon><FolderAdd /></el-icon>
+                </el-button>
+                <el-button link type="danger" title="从历史移除" @click.stop="removeHistoryAt(index)">
+                  <el-icon><CircleClose /></el-icon>
+                </el-button>
+              </div>
+            </div>
+          </div>
+        </el-popover>
+        <el-popover placement="bottom-end" trigger="click" :width="380" :teleported="false" popper-class="music-playlist-popover">
+          <template #reference>
+            <el-badge :value="playlist.length" :max="99" :hidden="!playlist.length" class="player-playlist-badge">
+              <el-button circle text title="播放列表">
+                <el-icon><List /></el-icon>
+              </el-button>
+            </el-badge>
+          </template>
+          <div class="playlist-panel">
+            <div class="playlist-header">
+              <span class="playlist-title">播放列表（{{ playlist.length }} 首）</span>
+              <el-button v-if="playlist.length" link type="danger" size="small" @click="clearPlaylist">清空</el-button>
+            </div>
+            <div class="playlist-items">
+              <el-empty
+                v-if="!playlist.length"
+                description="暂无歌曲：在历史记录「更多」菜单中选择「加入播放列表」"
+                :image-size="56"
+              />
+              <div
+                v-for="(item, index) in playlist"
+                :key="`${item.id}-${index}`"
+                class="playlist-item"
+                :class="{ 'is-current': track && String(item.id) === String(track.id) }"
+                @click="playPlaylistItem(item)"
+              >
+                <span class="playlist-index">{{ index + 1 }}</span>
+                <div class="playlist-item-info">
+                  <div class="playlist-item-name">{{ item.name || `曲目 #${item.id}` }}</div>
+                  <div class="playlist-item-meta">
+                    <span v-if="item.durationSec">{{ item.durationSec }} 秒</span>
+                    <span v-if="item.createTime">{{ formatDateTime(item.createTime) }}</span>
+                  </div>
+                </div>
+                <el-button link type="danger" title="从播放列表移除" @click.stop="removeAt(index)">
+                  <el-icon><CircleClose /></el-icon>
+                </el-button>
+              </div>
+            </div>
+          </div>
+        </el-popover>
+      </div>
       <el-button class="fs-exit" circle text title="退出全屏（Esc）" @click="exitFullscreen">
         <el-icon><Close /></el-icon>
       </el-button>
@@ -1464,6 +1550,16 @@ onBeforeUnmount(() => {
   position: absolute;
   top: -4px;
   right: 0;
+}
+
+/* 全屏头部右侧功能按钮组（播放历史/播放列表），位于退出按钮左侧 */
+.fs-aux-group {
+  position: absolute;
+  top: -4px;
+  right: 44px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* 歌词区：可滚动；行数少时 margin:auto 让内容整体垂直居中，行数多时不影响从顶部完整滚动 */
