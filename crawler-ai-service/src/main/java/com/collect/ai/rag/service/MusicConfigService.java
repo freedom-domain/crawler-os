@@ -9,13 +9,12 @@ import com.collect.common.exception.BizException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
-import java.util.Set;
 
 /**
- * 音乐生成接口配置：ACE music 服务地址/模型名称/API Key 数据库持久化（单行）。
+ * 音乐生成接口配置：AI 辅助 Token 预算数据库持久化（单行）。
+ * 服务地址/模型名称/API Key 由协议档案管理（ai_music_protocol，见 MusicProtocolService）；
  * 启动时加载并应用到 MusicProperties（无记录时按 application.yml/环境变量初始化）；
  * 更新时先应用运行时属性再落库，落库失败回滚运行时属性，保持两者一致。
  */
@@ -24,9 +23,6 @@ import java.util.Set;
 public class MusicConfigService {
 
     private static final String CONFIG_ID = "default";
-    private static final int MAX_BASE_URL_LENGTH = 512;
-    private static final int MAX_MODEL_LENGTH = 128;
-    private static final int MAX_API_KEY_LENGTH = 1024;
 
     private final AiMusicConfigMapper configMapper;
     private final MusicProperties properties;
@@ -37,9 +33,11 @@ public class MusicConfigService {
         if (config == null) {
             config = new AiMusicConfig();
             config.setId(CONFIG_ID);
-            config.setBaseUrl(properties.getBaseUrl());
-            config.setModel(properties.getModel());
-            config.setApiKey(properties.getApiKey() == null ? "" : properties.getApiKey());
+            config.setMusicAssistNameTokens(properties.getMusicAssistNameTokens());
+            config.setMusicAssistDescriptionTokens(properties.getMusicAssistDescriptionTokens());
+            config.setMusicAssistLyricsTokens(properties.getMusicAssistLyricsTokens());
+            config.setMusicAssistAllTokens(properties.getMusicAssistAllTokens());
+            config.setMusicAssistDurationTokens(properties.getMusicAssistDurationTokens());
             config.setCreateTime(LocalDateTime.now());
             config.setUpdateTime(config.getCreateTime());
             try {
@@ -56,9 +54,17 @@ public class MusicConfigService {
     public MusicConfigResponse getConfig() {
         AiMusicConfig config = requireConfig();
         MusicConfigResponse response = new MusicConfigResponse();
-        response.setBaseUrl(config.getBaseUrl());
-        response.setModel(config.getModel());
-        response.setApiKeyConfigured(StringUtils.hasText(config.getApiKey()));
+        // NULL 按 MusicProperties 默认值返回（1000/1500/3000/8000/1000）
+        response.setMusicAssistNameTokens(config.getMusicAssistNameTokens() == null
+                ? properties.getMusicAssistNameTokens() : config.getMusicAssistNameTokens());
+        response.setMusicAssistDescriptionTokens(config.getMusicAssistDescriptionTokens() == null
+                ? properties.getMusicAssistDescriptionTokens() : config.getMusicAssistDescriptionTokens());
+        response.setMusicAssistLyricsTokens(config.getMusicAssistLyricsTokens() == null
+                ? properties.getMusicAssistLyricsTokens() : config.getMusicAssistLyricsTokens());
+        response.setMusicAssistAllTokens(config.getMusicAssistAllTokens() == null
+                ? properties.getMusicAssistAllTokens() : config.getMusicAssistAllTokens());
+        response.setMusicAssistDurationTokens(config.getMusicAssistDurationTokens() == null
+                ? properties.getMusicAssistDurationTokens() : config.getMusicAssistDurationTokens());
         response.setUpdateTime(config.getUpdateTime());
         return response;
     }
@@ -68,40 +74,32 @@ public class MusicConfigService {
             throw new BizException("配置请求不能为空");
         }
         AiMusicConfig config = requireConfig();
-        if (request.getBaseUrl() != null) {
-            String baseUrl = request.getBaseUrl().trim();
-            if (!StringUtils.hasText(baseUrl)) {
-                throw new BizException("服务地址不能为空");
-            }
-            if (baseUrl.length() > MAX_BASE_URL_LENGTH) {
-                throw new BizException("服务地址长度不能超过 " + MAX_BASE_URL_LENGTH + " 个字符");
-            }
-            validateHttpUrl(baseUrl);
-            config.setBaseUrl(baseUrl);
+        if (request.getMusicAssistNameTokens() != null) {
+            validateAssistTokenBudget(request.getMusicAssistNameTokens());
+            config.setMusicAssistNameTokens(request.getMusicAssistNameTokens());
         }
-        if (request.getModel() != null) {
-            String model = request.getModel().trim();
-            if (!StringUtils.hasText(model)) {
-                throw new BizException("模型名称不能为空");
-            }
-            if (model.length() > MAX_MODEL_LENGTH) {
-                throw new BizException("模型名称不能超过 " + MAX_MODEL_LENGTH + " 个字符");
-            }
-            config.setModel(model);
+        if (request.getMusicAssistDescriptionTokens() != null) {
+            validateAssistTokenBudget(request.getMusicAssistDescriptionTokens());
+            config.setMusicAssistDescriptionTokens(request.getMusicAssistDescriptionTokens());
         }
-        if (Boolean.TRUE.equals(request.getClearApiKey())) {
-            config.setApiKey("");
-        } else if (request.getApiKey() != null) {
-            String apiKey = request.getApiKey().trim();
-            if (apiKey.length() > MAX_API_KEY_LENGTH) {
-                throw new BizException("API Key 长度不能超过 " + MAX_API_KEY_LENGTH + " 个字符");
-            }
-            config.setApiKey(apiKey);
+        if (request.getMusicAssistLyricsTokens() != null) {
+            validateAssistTokenBudget(request.getMusicAssistLyricsTokens());
+            config.setMusicAssistLyricsTokens(request.getMusicAssistLyricsTokens());
+        }
+        if (request.getMusicAssistAllTokens() != null) {
+            validateAssistTokenBudget(request.getMusicAssistAllTokens());
+            config.setMusicAssistAllTokens(request.getMusicAssistAllTokens());
+        }
+        if (request.getMusicAssistDurationTokens() != null) {
+            validateAssistTokenBudget(request.getMusicAssistDurationTokens());
+            config.setMusicAssistDurationTokens(request.getMusicAssistDurationTokens());
         }
 
-        String previousBaseUrl = properties.getBaseUrl();
-        String previousModel = properties.getModel();
-        String previousApiKey = properties.getApiKey();
+        int previousNameTokens = properties.getMusicAssistNameTokens();
+        int previousDescriptionTokens = properties.getMusicAssistDescriptionTokens();
+        int previousLyricsTokens = properties.getMusicAssistLyricsTokens();
+        int previousAllTokens = properties.getMusicAssistAllTokens();
+        int previousDurationTokens = properties.getMusicAssistDurationTokens();
         apply(config);
         config.setUpdateTime(LocalDateTime.now());
         try {
@@ -109,9 +107,11 @@ public class MusicConfigService {
                 throw new IllegalStateException("保存音乐生成接口配置失败");
             }
         } catch (RuntimeException e) {
-            properties.setBaseUrl(previousBaseUrl);
-            properties.setModel(previousModel);
-            properties.setApiKey(previousApiKey);
+            properties.setMusicAssistNameTokens(previousNameTokens);
+            properties.setMusicAssistDescriptionTokens(previousDescriptionTokens);
+            properties.setMusicAssistLyricsTokens(previousLyricsTokens);
+            properties.setMusicAssistAllTokens(previousAllTokens);
+            properties.setMusicAssistDurationTokens(previousDurationTokens);
             throw e;
         }
         return getConfig();
@@ -127,21 +127,28 @@ public class MusicConfigService {
 
     /** 将数据库配置应用到运行时 MusicProperties（生成请求每次读取该 Bean，保存即生效）。 */
     private void apply(AiMusicConfig config) {
-        properties.setBaseUrl(config.getBaseUrl());
-        properties.setModel(config.getModel());
-        properties.setApiKey(config.getApiKey());
+        // NULL 保持 MusicProperties 默认值（1000/1500/3000/8000/1000）
+        if (config.getMusicAssistNameTokens() != null) {
+            properties.setMusicAssistNameTokens(config.getMusicAssistNameTokens());
+        }
+        if (config.getMusicAssistDescriptionTokens() != null) {
+            properties.setMusicAssistDescriptionTokens(config.getMusicAssistDescriptionTokens());
+        }
+        if (config.getMusicAssistLyricsTokens() != null) {
+            properties.setMusicAssistLyricsTokens(config.getMusicAssistLyricsTokens());
+        }
+        if (config.getMusicAssistAllTokens() != null) {
+            properties.setMusicAssistAllTokens(config.getMusicAssistAllTokens());
+        }
+        if (config.getMusicAssistDurationTokens() != null) {
+            properties.setMusicAssistDurationTokens(config.getMusicAssistDurationTokens());
+        }
     }
 
-    private void validateHttpUrl(String value) {
-        try {
-            java.net.URI uri = java.net.URI.create(value);
-            String scheme = uri.getScheme();
-            if (scheme == null || !Set.of("http", "https").contains(scheme)
-                    || !StringUtils.hasText(uri.getHost())) {
-                throw new BizException("服务地址必须是有效的 HTTP 或 HTTPS URL");
-            }
-        } catch (IllegalArgumentException e) {
-            throw new BizException("服务地址必须是有效的 HTTP 或 HTTPS URL");
+    /** Token 预算合法范围校验：128-32768（实际生效值还会按聊天模型上下文长度钳制） */
+    private void validateAssistTokenBudget(Integer tokens) {
+        if (tokens < 128 || tokens > 32768) {
+            throw new BizException("AI 辅助 Token 预算须在 128-32768 之间");
         }
     }
 }

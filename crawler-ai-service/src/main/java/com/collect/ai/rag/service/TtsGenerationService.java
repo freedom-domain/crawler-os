@@ -81,7 +81,8 @@ public class TtsGenerationService {
             throw new BizException("音色参数长度不能超过 " + MAX_VOICE_LENGTH + " 个字符");
         }
         AiTtsModel model = ttsModelService.requireModelEntity(request.getModelId());
-        if (!StringUtils.hasText(model.getApiKey())) {
+        // audio.cpp 本地服务默认无鉴权，无需 API Key；其余供应商必须配置密钥
+        if (!ModelProviderService.isAudioCpp(model.getTtsProvider()) && !StringUtils.hasText(model.getApiKey())) {
             throw new BizException("语音合成模型「" + model.getName() + "」未配置 API Key");
         }
         AudioResult audio = synthesize(model, text, voice);
@@ -153,20 +154,24 @@ public class TtsGenerationService {
     }
 
     private AudioResult synthesize(AiTtsModel model, String text, String voice) {
-        URI uri = createSpeechUri(model.getTtsBaseUrl());
+        URI uri = createSpeechUri(model.getTtsProvider(), model.getTtsBaseUrl());
         ObjectNode body = objectMapper.createObjectNode();
         body.put("model", model.getTtsModel());
         body.put("input", text);
         if (StringUtils.hasText(voice)) {
             body.put("voice", voice);
         }
+        // audio.cpp 未启用可选 MP3 编码前端时按 WAV 返回，扩展名以响应 content-type 为准
         body.put("response_format", "mp3");
         String requestBody = objectMapper.writeValueAsString(body);
-        HttpRequest httpRequest = HttpRequest.newBuilder()
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                 .uri(uri)
                 .timeout(Duration.ofSeconds(180))
-                .header("Content-Type", "application/json")
-                .header("Authorization", "Bearer " + model.getApiKey().trim())
+                .header("Content-Type", "application/json");
+        if (StringUtils.hasText(model.getApiKey())) {
+            requestBuilder.header("Authorization", "Bearer " + model.getApiKey().trim());
+        }
+        HttpRequest httpRequest = requestBuilder
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
                 .build();
         long startNanos = System.nanoTime();
@@ -204,7 +209,8 @@ public class TtsGenerationService {
         }
     }
 
-    private static URI createSpeechUri(String baseUrl) {
+    /** 构建 /audio/speech 请求地址；audio.cpp 供应商的服务地址未带 /vN 版本前缀时自动补全（接口位于 /v1 下）。 */
+    static URI createSpeechUri(String providerType, String baseUrl) {
         URI baseUri;
         try {
             baseUri = URI.create(baseUrl == null ? "" : baseUrl.trim());
@@ -220,6 +226,9 @@ public class TtsGenerationService {
             throw new BizException("TTS 模型服务地址必须是无凭据、无查询参数的 HTTP 或 HTTPS URL");
         }
         String path = baseUri.getPath() == null ? "" : baseUri.getPath().replaceAll("/+$", "");
+        if (ModelProviderService.isAudioCpp(providerType) && !path.matches("(?i).*/v[0-9]+$")) {
+            path = path + "/v1";
+        }
         return URI.create(scheme.toLowerCase() + "://" + baseUri.getHost()
                 + (baseUri.getPort() == -1 ? "" : ":" + baseUri.getPort())
                 + path + "/audio/speech");

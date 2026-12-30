@@ -11,12 +11,14 @@ import com.collect.ai.entity.AiRagRerankModel;
 import com.collect.ai.entity.AiRagVectorModel;
 import com.collect.ai.entity.AiAsrModel;
 import com.collect.ai.entity.AiTtsModel;
+import com.collect.ai.entity.AiMusicProtocol;
 import com.collect.ai.mapper.AiModelProviderMapper;
 import com.collect.ai.mapper.AiRagChatModelMapper;
 import com.collect.ai.mapper.AiRagRerankModelMapper;
 import com.collect.ai.mapper.AiRagVectorModelMapper;
 import com.collect.ai.mapper.AiAsrModelMapper;
 import com.collect.ai.mapper.AiTtsModelMapper;
+import com.collect.ai.mapper.AiMusicProtocolMapper;
 import com.collect.ai.rag.dto.ModelProviderDtos;
 import com.collect.common.exception.BizException;
 import lombok.RequiredArgsConstructor;
@@ -37,7 +39,8 @@ import java.util.Set;
 
 /**
  * 模型供应商管理：集中维护服务提供方类型、服务地址和 API Key，
- * 聊天/向量/重排/语音合成/语音识别模型通过 provider_id 选择供应商，保存时同步供应商的连接信息。
+ * 聊天/向量/重排/语音合成/语音识别/音乐生成模型通过 provider_id 选择供应商，保存时同步供应商的连接信息。
+ * 音乐生成模型的调用协议由接口风格决定，供应商类型不限（见 MusicProtocolService）。
  */
 @Service
 @RequiredArgsConstructor
@@ -47,10 +50,20 @@ public class ModelProviderService {
     public static final Set<String> VECTOR_PROVIDER_TYPES = Set.of("openai", "ollama");
     public static final Set<String> RERANK_PROVIDER_TYPES =
             Set.of("openai", "dashscope", "voyage", "jina", "cohere", "siliconflow");
-    public static final Set<String> TTS_PROVIDER_TYPES = Set.of("openai", "dashscope", "siliconflow");
-    public static final Set<String> ASR_PROVIDER_TYPES = Set.of("openai", "dashscope", "siliconflow");
+    /** audio.cpp 本地音频推理服务（audiocpp_server）：提供 OpenAI 兼容 /v1 接口，默认无鉴权（无需 API Key）。 */
+    public static final String AUDIOCPP_PROVIDER_TYPE = "audiocpp";
+    public static final Set<String> TTS_PROVIDER_TYPES =
+            Set.of("openai", "dashscope", "siliconflow", AUDIOCPP_PROVIDER_TYPE);
+    public static final Set<String> ASR_PROVIDER_TYPES =
+            Set.of("openai", "dashscope", "siliconflow", AUDIOCPP_PROVIDER_TYPE);
     public static final Set<String> SUPPORTED_PROVIDER_TYPES = Set.of(
-            "openai", "vllm", "ollama", "dashscope", "voyage", "jina", "cohere", "siliconflow");
+            "openai", "vllm", "ollama", "dashscope", "voyage", "jina", "cohere", "siliconflow",
+            AUDIOCPP_PROVIDER_TYPE);
+
+    /** 是否 audio.cpp 本地服务：该类服务默认无鉴权，绑定模型无需配置 API Key。 */
+    public static boolean isAudioCpp(String providerType) {
+        return AUDIOCPP_PROVIDER_TYPE.equalsIgnoreCase(providerType == null ? "" : providerType.trim());
+    }
 
     private final AiModelProviderMapper providerMapper;
     private final AiRagChatModelMapper chatModelMapper;
@@ -58,6 +71,7 @@ public class ModelProviderService {
     private final AiRagRerankModelMapper rerankModelMapper;
     private final AiTtsModelMapper ttsModelMapper;
     private final AiAsrModelMapper asrModelMapper;
+    private final AiMusicProtocolMapper musicProtocolMapper;
     private final RagConfigService ragConfigService;
 
     public List<ModelProviderDtos.Response> list() {
@@ -219,10 +233,10 @@ public class ModelProviderService {
             throw new BizException("该供应商已绑定重排模型，提供方类型仅支持 openai、dashscope、voyage、jina、cohere 或 siliconflow");
         }
         if (!TTS_PROVIDER_TYPES.contains(providerType) && ttsModelCount(providerId) > 0) {
-            throw new BizException("该供应商已绑定 TTS 模型，提供方类型仅支持 openai、dashscope 或 siliconflow");
+            throw new BizException("该供应商已绑定 TTS 模型，提供方类型仅支持 openai、dashscope、siliconflow 或 audio.cpp");
         }
         if (!ASR_PROVIDER_TYPES.contains(providerType) && asrModelCount(providerId) > 0) {
-            throw new BizException("该供应商已绑定 ASR 模型，提供方类型仅支持 openai、dashscope 或 siliconflow");
+            throw new BizException("该供应商已绑定 ASR 模型，提供方类型仅支持 openai、dashscope、siliconflow 或 audio.cpp");
         }
     }
 
@@ -282,6 +296,15 @@ public class ModelProviderService {
                 throw new IllegalStateException("同步 ASR 模型供应商配置失败");
             }
         }
+        for (AiMusicProtocol protocol : musicProtocolMapper.selectList(new LambdaQueryWrapper<AiMusicProtocol>()
+                .eq(AiMusicProtocol::getProviderId, provider.getId()))) {
+            protocol.setBaseUrl(provider.getBaseUrl());
+            protocol.setApiKey(inheritedKey(protocol.getApiKey(), previousApiKey, nextApiKey));
+            protocol.setUpdateTime(now);
+            if (musicProtocolMapper.updateById(protocol) != 1) {
+                throw new IllegalStateException("同步音乐生成模型供应商配置失败");
+            }
+        }
     }
 
     /** 模型自身没有单独配置 API Key（与供应商原密钥一致）时，跟随供应商的新密钥。 */
@@ -291,7 +314,7 @@ public class ModelProviderService {
 
     private long boundModelCount(Long providerId) {
         return chatModelCount(providerId) + vectorModelCount(providerId) + rerankModelCount(providerId)
-                + ttsModelCount(providerId) + asrModelCount(providerId);
+                + ttsModelCount(providerId) + asrModelCount(providerId) + musicProtocolCount(providerId);
     }
 
     private long chatModelCount(Long providerId) {
@@ -319,6 +342,11 @@ public class ModelProviderService {
                 .eq(AiAsrModel::getProviderId, providerId));
     }
 
+    private long musicProtocolCount(Long providerId) {
+        return musicProtocolMapper.selectCount(new LambdaQueryWrapper<AiMusicProtocol>()
+                .eq(AiMusicProtocol::getProviderId, providerId));
+    }
+
     private void fillUsageCounts(List<ModelProviderDtos.Response> responses) {
         if (responses.isEmpty()) {
             return;
@@ -332,12 +360,14 @@ public class ModelProviderService {
         Map<Long, Integer> rerankCounts = usageCounts(rerankModelMapper, ids);
         Map<Long, Integer> ttsCounts = usageCounts(ttsModelMapper, ids);
         Map<Long, Integer> asrCounts = usageCounts(asrModelMapper, ids);
+        Map<Long, Integer> musicCounts = usageCounts(musicProtocolMapper, ids);
         for (ModelProviderDtos.Response response : responses) {
             response.setChatModelCount(chatCounts.getOrDefault(response.getId(), 0));
             response.setVectorModelCount(vectorCounts.getOrDefault(response.getId(), 0));
             response.setRerankModelCount(rerankCounts.getOrDefault(response.getId(), 0));
             response.setTtsModelCount(ttsCounts.getOrDefault(response.getId(), 0));
             response.setAsrModelCount(asrCounts.getOrDefault(response.getId(), 0));
+            response.setMusicModelCount(musicCounts.getOrDefault(response.getId(), 0));
         }
     }
 

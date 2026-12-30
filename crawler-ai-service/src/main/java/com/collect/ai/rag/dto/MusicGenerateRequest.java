@@ -7,6 +7,8 @@ import lombok.Data;
 public class MusicGenerateRequest {
     /** 记录名称（可选，留空按风格描述自动生成，可事后重命名） */
     private String name;
+    /** 音乐风格（可选，生成表单/一键生成选定后随记录保存） */
+    private String style;
     /** 音乐风格描述（必填） */
     private String prompt;
     /** 歌词（可选，空字符串表示纯音乐） */
@@ -23,4 +25,6 @@ public class MusicGenerateRequest {
     private Integer loopDepth;
     /** 歌词语言，默认 auto */
     private String language;
+    /** 协议档案 ID（可选，见 ai_music_protocol 管理）；空值使用第一个启用的档案 */
+    private Long protocolId;
 }

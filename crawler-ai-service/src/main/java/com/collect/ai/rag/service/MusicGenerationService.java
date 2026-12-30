@@ -4,8 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.collect.ai.entity.AiMusicGeneration;
+import com.collect.ai.entity.AiMusicProtocol;
 import com.collect.ai.mapper.AiMusicGenerationMapper;
-import com.collect.ai.rag.config.MusicProperties;
 import com.collect.ai.rag.dto.MusicGenerateRequest;
 import com.collect.ai.rag.dto.MusicGenerationResponse;
 import com.collect.common.exception.BizException;
@@ -51,7 +51,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** 音乐生成：调用 ACE music 兼容的 /v1/tasks/run 接口生成音频，保存到 MinIO 并记录历史与生成参数。 */
+/** 音乐生成：支持 ACE-Step 1.5 异步任务 API（/release_task → /query_result → 音频下载）与旧版 /v1/tasks/run 同步 API 两种接口协议，保存到 MinIO 并记录历史与生成参数。 */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -60,6 +60,8 @@ public class MusicGenerationService {
     private static final int MAX_PROMPT_LENGTH = 2000;
     private static final int MAX_LYRICS_LENGTH = 20000;
     private static final int MAX_NAME_LENGTH = 128;
+    /** 音乐风格字段长度上限（与名称一致，风格下拉的选项均远小于该值） */
+    private static final int MAX_STYLE_LENGTH = 128;
     /** 未填写名称时，按风格描述前 N 个字符自动生成默认名称 */
     private static final int DEFAULT_NAME_PROMPT_LIMIT = 30;
     private static final int MIN_DURATION_SEC = 1;
@@ -73,10 +75,22 @@ public class MusicGenerationService {
     private static final long MAX_AUDIO_BYTES = 200L * 1024 * 1024;
     /** 音频大小上限对应的 base64 字符串长度（每 3 字节编码为 4 字符），用于放宽响应解析的字符串限制 */
     private static final int MAX_BASE64_LENGTH = (int) ((MAX_AUDIO_BYTES / 3 + 1) * 4);
+    /**
+     * 共享 HTTP 客户端：强制 HTTP/1.1。Java HttpClient 默认偏好 HTTP/2，对明文 HTTP 会发送
+     * h2c 升级头（Connection: Upgrade + Upgrade: h2c + HTTP2-Settings），ACE-Step 1.5 服务
+     * 对此类升级请求会误解析请求体（返回 400 Malformed JSON payload），纯 HTTP/1.1（等同 curl）正常。
+     */
     private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NEVER)
+            .version(HttpClient.Version.HTTP_1_1)
             .build();
+    /** ACE-Step 1.5 协议常量：参考客户端默认 BPM、任务轮询间隔/超时、请求与音频下载超时 */
+    private static final int ACESTEP15_DEFAULT_BPM = 120;
+    private static final long ACESTEP15_POLL_INTERVAL_MS = 3000;
+    private static final long ACESTEP15_POLL_TIMEOUT_MS = Duration.ofMinutes(30).toMillis();
+    private static final Duration ACESTEP15_REQUEST_TIMEOUT = Duration.ofSeconds(120);
+    private static final Duration ACESTEP15_DOWNLOAD_TIMEOUT = Duration.ofSeconds(300);
     /**
      * 音乐响应专用解析器：响应内嵌 base64 音频，长时长歌曲的 base64 字符串会超过
      * Jackson 默认 2000 万字符的字符串长度限制（StreamConstraintsException，表现为“响应不是有效 JSON”），
@@ -89,23 +103,26 @@ public class MusicGenerationService {
             .build())
             .build();
 
-    /** 生成状态：生成中。记录先以此状态落库占位，生成完成后更新；服务重启后残留的生成中记录启动时清理 */
+    /** 生成状态：排队中。记录以此状态落库占位并等待执行线程调度，任务真正开始时转为 GENERATING */
+    public static final String STATUS_QUEUED = "QUEUED";
+    /** 生成状态：生成中。执行线程已开始合成，完成后更新为 COMPLETED；服务重启后残留的排队/生成中记录启动时清理 */
     public static final String STATUS_GENERATING = "GENERATING";
     /** 生成状态：已完成 */
     public static final String STATUS_COMPLETED = "COMPLETED";
 
     private final AiMusicGenerationMapper generationMapper;
     private final MinioClient minioClient;
-    private final MusicProperties musicProperties;
+    private final MusicProtocolService musicProtocolService;
     private final ObjectMapper objectMapper;
 
     @Value("${minio.music-bucket:crawler-music}")
     private String musicBucket;
 
     /**
-     * 生成任务后台执行线程池：/generate 只做参数校验、落库占位与任务提交，立即返回「生成中」记录，
-     * 避免分钟级生成期间长连接被网关超时切断（504）；单线程串行执行（音乐服务通常一次只处理一个任务）。
-     * 守护线程：进程退出时在途任务被中断，残留的 GENERATING 记录由下次启动的 cleanStaleGeneratingRecords 清理。
+     * 生成任务后台执行线程池：/generate 只做参数校验、落库占位与任务提交，立即返回「排队中」记录，
+     * 避免分钟级生成期间长连接被网关超时切断（504）；单线程串行执行（音乐服务通常一次只处理一个任务），
+     * 后提交的任务在队列中等待，状态保持 QUEUED 直至执行线程开始处理。
+     * 守护线程：进程退出时在途任务被中断，残留的 QUEUED/GENERATING 记录由下次启动的 cleanStalePendingRecords 清理。
      */
     private final ExecutorService generateExecutor = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "music-generate");
@@ -133,6 +150,11 @@ public class MusicGenerationService {
         if (durationSec < MIN_DURATION_SEC || durationSec > MAX_DURATION_SEC) {
             throw new BizException("时长必须在 " + MIN_DURATION_SEC + "-" + MAX_DURATION_SEC + " 秒之间");
         }
+        // 时长完整性保证：时长必须足够完整生成歌词，否则提示加大时长或删减歌词
+        int lyricsMinSec = MusicDurationEstimator.estimateMinSec(lyrics);
+        if (durationSec < lyricsMinSec) {
+            throw new BizException("当前歌词无法在 " + durationSec + " 秒内完整生成，请至少设置 " + lyricsMinSec + " 秒（或删减歌词）");
+        }
         int seed = request.getSeed() == null ? 42 : request.getSeed();
         int steps = request.getSteps() == null ? 15 : request.getSteps();
         if (steps < 1 || steps > MAX_INFERENCE_STEPS) {
@@ -159,13 +181,21 @@ public class MusicGenerationService {
         if (!StringUtils.hasText(name)) {
             name = defaultNameFromPrompt(prompt);
         }
+        String style = request.getStyle() == null ? "" : request.getStyle().trim();
+        if (style.length() > MAX_STYLE_LENGTH) {
+            throw new BizException("音乐风格不能超过 " + MAX_STYLE_LENGTH + " 个字符");
+        }
+        AiMusicProtocol protocol = musicProtocolService.resolveForGeneration(request.getProtocolId());
+        MusicServiceProfile profile = new MusicServiceProfile(
+                protocol.getApiStyle(), protocol.getBaseUrl(), protocol.getModel(), protocol.getApiKey());
 
         // 先落库"生成中"记录：页面刷新后前端可据此从历史中回显未完成任务并轮询结果
         LocalDateTime now = LocalDateTime.now();
         AiMusicGeneration record = new AiMusicGeneration();
         record.setUserId(userId);
         record.setName(name);
-        record.setModelName(musicProperties.getModel());
+        record.setModelName(profile.model());
+        record.setStyle(style);
         record.setPrompt(prompt);
         record.setLyrics(lyrics);
         record.setDurationSec(durationSec);
@@ -174,15 +204,15 @@ public class MusicGenerationService {
         record.setSamplerMode(samplerMode);
         record.setLoopDepth(loopDepth);
         record.setLanguage(language);
-        record.setStatus(STATUS_GENERATING);
+        record.setStatus(STATUS_QUEUED);
         record.setCreateTime(now);
         record.setUpdateTime(now);
         generationMapper.insert(record);
 
-        // 提交后台生成任务：请求立即返回「生成中」记录，完成状态由前端轮询历史跟踪，
+        // 提交后台生成任务：请求立即返回「排队中」记录，完成状态由前端轮询历史跟踪，
         // 避免分钟级生成期间长连接被网关超时切断（504）
         generateExecutor.submit(() -> runGeneration(record, prompt, lyrics, durationSec, seed, steps,
-                samplerMode, loopDepth, language));
+                samplerMode, loopDepth, language, profile));
         return toResponse(record);
     }
 
@@ -191,28 +221,34 @@ public class MusicGenerationService {
      * 生成/上传失败或任务被取消时清理已上传文件并删除记录，前端轮询发现记录不存在即提示用户。
      */
     private void runGeneration(AiMusicGeneration record, String prompt, String lyrics, int durationSec, int seed,
-                               int steps, String samplerMode, int loopDepth, String language) {
-        // 任务可能排队等待了一段时间：记录若在排队期间被用户删除（即取消），直接跳过，避免浪费合成时间
-        if (generationMapper.selectById(record.getId()) == null) {
+                               int steps, String samplerMode, int loopDepth, String language,
+                               MusicServiceProfile profile) {
+        // 执行线程真正开始处理：排队中 → 生成中；更新失败说明记录在排队期间被用户删除（即取消），
+        // 直接跳过，避免浪费合成时间
+        record.setStatus(STATUS_GENERATING);
+        record.setUpdateTime(LocalDateTime.now());
+        if (generationMapper.updateById(record) == 0) {
             log.info("生成记录 {} 已不存在（排队期间被取消），跳过本次任务", record.getId());
             return;
         }
         String audioObjectName = null;
         String lyricsObjectName = null;
         try {
-            MusicResult music = synthesize(prompt, lyrics, durationSec, seed, steps, samplerMode, loopDepth, language);
-            // 音频与歌词共用同一 UUID：music/<uuid>.wav 与 music/<uuid>.txt（无歌词时不生成歌词文件）
+            MusicResult music = synthesize(prompt, lyrics, durationSec, seed, steps, samplerMode, loopDepth, language, profile);
+            // 音频与歌词共用同一 UUID：music/<uuid>.<扩展名> 与 music/<uuid>.txt（无歌词时不生成歌词文件）；
+            // 扩展名跟随服务返回的音频格式（ACE-Step 1.5 为 mp3，旧协议为 wav）
             String baseName = UUID.randomUUID().toString().replace("-", "");
-            audioObjectName = "music/" + baseName + ".wav";
+            String audioExtension = "mp3".equalsIgnoreCase(music.format()) ? ".mp3" : ".wav";
+            audioObjectName = "music/" + baseName + audioExtension;
             lyricsObjectName = StringUtils.hasText(lyrics) ? "music/" + baseName + ".txt" : null;
-            uploadAudio(music.bytes(), audioObjectName);
+            uploadAudio(music.bytes(), audioObjectName, music.format());
             if (lyricsObjectName != null) {
                 uploadLyricsText(lyrics, lyricsObjectName);
             }
             record.setAudioBucket(musicBucket);
             record.setAudioObject(audioObjectName);
             record.setLyricsObject(lyricsObjectName);
-            record.setAudioFormat("wav");
+            record.setAudioFormat(music.format());
             record.setAudioSize((long) music.bytes().length);
             record.setSampleRate(music.sampleRate());
             record.setChannels(music.channels());
@@ -239,11 +275,18 @@ public class MusicGenerationService {
     }
 
     /** 分页查询当前用户的生成历史，按 ID 倒序；keyword 匹配风格描述。 */
-    public IPage<MusicGenerationResponse> page(Long userId, long current, long size, String keyword) {
+    public IPage<MusicGenerationResponse> page(Long userId, long current, long size, String keyword, String style) {
+        String kw = keyword == null ? "" : keyword.trim();
+        String styleValue = style == null ? "" : style.trim();
         LambdaQueryWrapper<AiMusicGeneration> query = new LambdaQueryWrapper<AiMusicGeneration>()
                 .eq(AiMusicGeneration::getUserId, userId)
-                .like(StringUtils.hasText(keyword), AiMusicGeneration::getPrompt,
-                        keyword == null ? "" : keyword.trim())
+                // 风格下拉筛选：精确匹配（下拉值来自风格枚举；无风格的存量记录不匹配任何选项）
+                .eq(StringUtils.hasText(styleValue), AiMusicGeneration::getStyle, styleValue)
+                // 关键字模糊匹配名称/风格/风格描述任一字段（OR 分组，避免与其他条件混淆优先级）
+                .and(StringUtils.hasText(kw), w -> w
+                        .like(AiMusicGeneration::getName, kw)
+                        .or().like(AiMusicGeneration::getStyle, kw)
+                        .or().like(AiMusicGeneration::getPrompt, kw))
                 .orderByDesc(AiMusicGeneration::getId);
         IPage<AiMusicGeneration> records = generationMapper.selectPage(
                 new Page<>(safeCurrent(current), safeSize(size)), query);
@@ -260,20 +303,20 @@ public class MusicGenerationService {
     }
 
     /**
-     * 服务启动时清理残留的"生成中"记录：生成是请求线程内的同步过程，
-     * 服务重启后不可能有在途任务，现存 GENERATING 记录均为异常退出留下的脏数据
+     * 服务启动时清理残留的"排队中/生成中"记录：服务重启后不可能有在途任务，
+     * 现存 QUEUED/GENERATING 记录均为异常退出留下的脏数据
      * （其 MinIO 文件尚未上传，无需额外清理）。
      */
     @EventListener(ApplicationReadyEvent.class)
-    public void cleanStaleGeneratingRecords() {
+    public void cleanStalePendingRecords() {
         try {
             int deleted = generationMapper.delete(new LambdaQueryWrapper<AiMusicGeneration>()
-                    .eq(AiMusicGeneration::getStatus, STATUS_GENERATING));
+                    .in(AiMusicGeneration::getStatus, STATUS_QUEUED, STATUS_GENERATING));
             if (deleted > 0) {
-                log.warn("已清理 {} 条异常退出残留的生成中记录", deleted);
+                log.warn("已清理 {} 条异常退出残留的排队/生成中记录", deleted);
             }
         } catch (Exception e) {
-            log.warn("清理残留生成中记录失败: {}", e.getMessage());
+            log.warn("清理残留排队/生成中记录失败: {}", e.getMessage());
         }
     }
 
@@ -434,10 +477,17 @@ public class MusicGenerationService {
     }
 
     private MusicResult synthesize(String prompt, String lyrics, int durationSec, int seed,
-                                   int steps, String samplerMode, int loopDepth, String language) {
-        URI uri = createTaskRunUri(musicProperties.getBaseUrl());
+                                   int steps, String samplerMode, int loopDepth, String language,
+                                   MusicServiceProfile profile) {
+        // 接口风格（来自协议档案）：acestep15 = ACE-Step 1.5 异步任务 API
+        // （/release_task → /query_result → 音频下载）；ace = 旧版 /v1/tasks/run 同步 base64 API
+        // （sampler_mode/loop_depth 为旧协议专有参数）
+        if ("acestep15".equalsIgnoreCase(profile.apiStyle())) {
+            return synthesizeAceStep15(prompt, lyrics, durationSec, seed, steps, language, profile);
+        }
+        URI uri = createTaskRunUri(profile.baseUrl());
         ObjectNode body = objectMapper.createObjectNode();
-        body.put("model", musicProperties.getModel());
+        body.put("model", profile.model());
         ObjectNode task = body.putObject("request");
         task.put("text", prompt);
         task.put("lyrics", lyrics);
@@ -454,8 +504,8 @@ public class MusicGenerationService {
                 .uri(uri)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8));
-        if (StringUtils.hasText(musicProperties.getApiKey())) {
-            requestBuilder.header("Authorization", "Bearer " + musicProperties.getApiKey().trim());
+        if (StringUtils.hasText(profile.apiKey())) {
+            requestBuilder.header("Authorization", "Bearer " + profile.apiKey().trim());
         }
 
         long startNanos = System.nanoTime();
@@ -471,9 +521,9 @@ public class MusicGenerationService {
             DecodedAudio audio = parseAudioResponse(responseBody);
             long elapsedMs = Duration.ofNanos(System.nanoTime() - startNanos).toMillis();
             log.info("音乐生成完成: model={}, durationSec={}, seed={}, steps={}, status={}, audioBytes={}, elapsedMs={}",
-                    musicProperties.getModel(), durationSec, seed, steps, response.statusCode(),
+                    profile.model(), durationSec, seed, steps, response.statusCode(),
                     audio.bytes().length, elapsedMs);
-            return new MusicResult(audio.bytes(), audio.sampleRate(), audio.channels(), elapsedMs);
+            return new MusicResult(audio.bytes(), audio.sampleRate(), audio.channels(), elapsedMs, "wav");
         } catch (BizException e) {
             throw e;
         } catch (HttpTimeoutException e) {
@@ -540,7 +590,235 @@ public class MusicGenerationService {
                 + path + "/v1/tasks/run");
     }
 
-    private void uploadAudio(byte[] audio, String objectName) {
+    /**
+     * ACE-Step 1.5 协议合成：提交任务（/release_task）→ 轮询结果（/query_result）→ 下载音频。
+     * 与旧版 /v1/tasks/run 同步 base64 协议相对；sampler_mode/loop_depth 为旧协议专有参数，此协议不发送。
+     */
+    private MusicResult synthesizeAceStep15(String prompt, String lyrics, int durationSec, int seed,
+                                            int steps, String language, MusicServiceProfile profile) {
+        long startNanos = System.nanoTime();
+        String taskId = releaseAceStepTask(prompt, lyrics, durationSec, seed, steps, language, profile);
+        String audioFile = waitForAceStepTask(taskId, profile);
+        byte[] audio = downloadAceStepAudio(audioFile, profile);
+        long elapsedMs = Duration.ofNanos(System.nanoTime() - startNanos).toMillis();
+        log.info("ACE-Step 1.5 音乐生成完成: model={}, taskId={}, durationSec={}, seed={}, steps={}, audioBytes={}, elapsedMs={}",
+                profile.model(), taskId, durationSec, seed, steps, audio.length, elapsedMs);
+        return new MusicResult(audio, null, null, elapsedMs, "mp3");
+    }
+
+    /** 提交 ACE-Step 1.5 生成任务：参数与参考客户端对齐（bpm/thinking/audio_format/batch_size 按参考默认值）。 */
+    private String releaseAceStepTask(String prompt, String lyrics, int durationSec, int seed,
+                                      int steps, String language, MusicServiceProfile profile) {
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("prompt", prompt);
+        body.put("lyrics", lyrics == null ? "" : lyrics);
+        body.put("audio_duration", durationSec);
+        body.put("bpm", ACESTEP15_DEFAULT_BPM);
+        body.put("vocal_language", StringUtils.hasText(language) ? language : "auto");
+        body.put("model", profile.model());
+        body.put("thinking", true);
+        body.put("inference_steps", steps);
+        body.put("use_random_seed", seed < 0);
+        body.put("seed", seed);
+        body.put("audio_format", "mp3");
+        body.put("batch_size", 1);
+
+        JsonNode data = postAceStepEnvelope("/release_task", body, profile);
+        String taskId = data.path("task_id").asText("");
+        if (!StringUtils.hasText(taskId)) {
+            throw new BizException("ACE-Step 1.5 任务提交失败：响应未包含 task_id");
+        }
+        return taskId;
+    }
+
+    /** 轮询 ACE-Step 1.5 任务状态：status 1=成功（返回音频文件地址）、2=失败，其余等待重试；30 分钟超时。 */
+    private String waitForAceStepTask(String taskId, MusicServiceProfile profile) {
+        long deadline = System.currentTimeMillis() + ACESTEP15_POLL_TIMEOUT_MS;
+        while (true) {
+            ObjectNode body = objectMapper.createObjectNode();
+            body.putArray("task_id_list").add(taskId);
+            JsonNode data = postAceStepEnvelope("/query_result", body, profile);
+            JsonNode task = data.isArray() && !data.isEmpty() ? data.get(0) : (data.isObject() ? data : null);
+            if (task != null) {
+                int status = task.path("status").asInt(0);
+                if (status == 1) {
+                    return extractAceStepAudioFile(task.path("result"));
+                }
+                if (status == 2) {
+                    throw new BizException("音乐生成失败：" + truncateForMessage(aceStepResultText(task.path("result"))));
+                }
+            }
+            if (System.currentTimeMillis() > deadline) {
+                throw new BizException("音乐生成超时（超过 30 分钟），请检查音乐生成服务状态");
+            }
+            try {
+                Thread.sleep(ACESTEP15_POLL_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new BizException("音乐生成被中断");
+            }
+        }
+    }
+
+    /**
+     * 从任务结果提取音频文件地址：result 可能为 JSON 字符串/对象/数组，
+     * 取第一个成功项（status=1）的 file 字段（http URL 或服务内路径）。
+     */
+    private String extractAceStepAudioFile(JsonNode resultNode) {
+        JsonNode node = resultNode;
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            throw new BizException("音乐生成成功，但服务未返回结果");
+        }
+        if (node.isTextual()) {
+            try {
+                node = objectMapper.readTree(node.asText());
+            } catch (Exception e) {
+                throw new BizException("音乐生成结果解析失败" + formatParseDetail(e));
+            }
+        }
+        JsonNode items = node.isArray() ? node : objectMapper.createArrayNode().add(node);
+        for (JsonNode item : items) {
+            if (item.path("status").asInt(0) == 1) {
+                String file = item.path("file").asText("");
+                if (StringUtils.hasText(file)) {
+                    return file;
+                }
+            }
+        }
+        throw new BizException("音乐生成成功，但服务未返回可用音频文件");
+    }
+
+    /** 下载 ACE-Step 1.5 音频：file 为 http URL 或服务内路径（拼接服务基础地址，与 urljoin 语义一致）；300 秒超时。 */
+    private byte[] downloadAceStepAudio(String file, MusicServiceProfile profile) {
+        URI uri = file.startsWith("http") ? URI.create(file) : resolveAceStepUri(profile.baseUrl(), file);
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
+                .uri(uri)
+                .timeout(ACESTEP15_DOWNLOAD_TIMEOUT)
+                .GET();
+        if (StringUtils.hasText(profile.apiKey())) {
+            requestBuilder.header("Authorization", "Bearer " + profile.apiKey().trim());
+        }
+        try {
+            HttpResponse<byte[]> response = HTTP_CLIENT.send(requestBuilder.build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new BizException("音频下载失败，目标 " + uri + "，服务返回 HTTP " + response.statusCode());
+            }
+            byte[] bytes = response.body();
+            if (bytes == null || bytes.length == 0) {
+                throw new BizException("音频下载失败：服务返回空内容");
+            }
+            return bytes;
+        } catch (BizException e) {
+            throw e;
+        } catch (HttpTimeoutException e) {
+            throw new BizException("音频下载超时，请检查音乐生成服务与网络");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BizException("音乐生成被中断");
+        } catch (Exception e) {
+            throw new BizException("音频下载失败，请检查音乐生成服务地址与网络连接");
+        }
+    }
+
+    /** POST ACE-Step 1.5 端点并校验响应信封（{code, error, data}）：返回 data 节点（data 缺失时返回根节点）。 */
+    private JsonNode postAceStepEnvelope(String endpoint, ObjectNode body, MusicServiceProfile profile) {
+        URI uri = resolveAceStepUri(profile.baseUrl(), endpoint);
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
+                .uri(uri)
+                .header("Content-Type", "application/json")
+                .timeout(ACESTEP15_REQUEST_TIMEOUT)
+                .POST(HttpRequest.BodyPublishers.ofString(writeAceStepBody(body), StandardCharsets.UTF_8));
+        if (StringUtils.hasText(profile.apiKey())) {
+            requestBuilder.header("Authorization", "Bearer " + profile.apiKey().trim());
+        }
+        try {
+            HttpResponse<String> response = HTTP_CLIENT.send(requestBuilder.build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            String responseBody = response.body() == null ? "" : response.body();
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                // 标准错误字段为空时附原始响应片段，连同目标 URL 一起报出，
+                // 便于定位网关/框架错误页与服务地址配置问题
+                String detail = extractErrorMessage(responseBody);
+                if (!StringUtils.hasText(detail)) {
+                    detail = truncateForMessage(responseBody);
+                }
+                throw new BizException("ACE-Step 1.5 调用失败，目标 " + uri + "，服务返回 HTTP " + response.statusCode()
+                        + (StringUtils.hasText(detail) ? "：" + detail : ""));
+            }
+            JsonNode root;
+            try {
+                root = objectMapper.readTree(responseBody);
+            } catch (Exception e) {
+                throw new BizException("ACE-Step 1.5 响应不是有效 JSON" + formatParseDetail(e));
+            }
+            int code = root.path("code").asInt(200);
+            if (code != 200) {
+                String error = root.path("error").asText("");
+                throw new BizException("ACE-Step 1.5 返回错误"
+                        + (StringUtils.hasText(error) ? "：" + truncateForMessage(error) : ""));
+            }
+            JsonNode data = root.path("data");
+            return data.isMissingNode() || data.isNull() ? root : data;
+        } catch (BizException e) {
+            throw e;
+        } catch (HttpTimeoutException e) {
+            throw new BizException("连接音乐生成服务超时，请检查服务地址与网络");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BizException("音乐生成被中断");
+        } catch (Exception e) {
+            throw new BizException("ACE-Step 1.5 调用失败，请检查音乐生成服务的地址、模型名称和网络连接");
+        }
+    }
+
+    private String writeAceStepBody(ObjectNode body) {
+        try {
+            return objectMapper.writeValueAsString(body);
+        } catch (Exception e) {
+            throw new BizException("请求体序列化失败: " + e.getMessage());
+        }
+    }
+
+    /** 从任务结果提取失败原因：可能为纯文本或 JSON，取文本或紧凑字符串。 */
+    private static String aceStepResultText(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return "";
+        }
+        return node.isTextual() ? node.asText() : node.toString();
+    }
+
+    /** 截断错误信息：避免 result JSON 全文过长撑爆提示。 */
+    private static String truncateForMessage(String value) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.trim();
+        return trimmed.length() <= 300 ? trimmed : trimmed.substring(0, 300) + "…";
+    }
+
+    /**
+     * 解析 ACE-Step 1.5 端点或服务内文件路径为完整 URL：
+     * 校验基础地址（与旧协议同规则）并保留部署路径前缀，路径拼接与 urljoin 语义一致。
+     */
+    private URI resolveAceStepUri(String serviceBaseUrl, String endpoint) {
+        URI baseUri = URI.create(serviceBaseUrl.trim());
+        String scheme = baseUri.getScheme();
+        if (!Set.of("http", "https").contains(scheme == null ? "" : scheme.toLowerCase())
+                || !StringUtils.hasText(baseUri.getHost())
+                || baseUri.getUserInfo() != null
+                || baseUri.getQuery() != null
+                || baseUri.getFragment() != null) {
+            throw new BizException("音乐生成服务地址必须是无凭据、无查询参数的 HTTP 或 HTTPS URL");
+        }
+        String basePath = baseUri.getPath() == null ? "" : baseUri.getPath().replaceAll("/+$", "");
+        String path = endpoint == null ? "" : endpoint.replaceAll("^/+", "");
+        return URI.create(scheme.toLowerCase() + "://" + baseUri.getHost()
+                + (baseUri.getPort() == -1 ? "" : ":" + baseUri.getPort())
+                + basePath + (StringUtils.hasText(path) ? "/" + path : ""));
+    }
+
+    private void uploadAudio(byte[] audio, String objectName, String format) {
         try {
             boolean exists = minioClient.bucketExists(BucketExistsArgs.builder().bucket(musicBucket).build());
             if (!exists) {
@@ -549,7 +827,7 @@ public class MusicGenerationService {
             minioClient.putObject(PutObjectArgs.builder()
                     .bucket(musicBucket).object(objectName)
                     .stream(new ByteArrayInputStream(audio), audio.length, -1)
-                    .contentType("audio/wav")
+                    .contentType("mp3".equalsIgnoreCase(format) ? "audio/mpeg" : "audio/wav")
                     .build());
         } catch (Exception e) {
             throw new BizException("保存生成音频失败: " + e.getMessage());
@@ -596,6 +874,7 @@ public class MusicGenerationService {
         response.setId(record.getId());
         response.setName(record.getName());
         response.setModelName(record.getModelName());
+        response.setStyle(record.getStyle());
         response.setPrompt(record.getPrompt());
         response.setLyrics(record.getLyrics());
         response.setDurationSec(record.getDurationSec());
@@ -651,6 +930,22 @@ public class MusicGenerationService {
             if (!StringUtils.hasText(message)) {
                 message = root.path("message").asText("");
             }
+            if (!StringUtils.hasText(message)) {
+                // FastAPI 校验错误格式：{"detail": "..."} 或 {"detail": [{"loc": [...], "msg": "..."}]}
+                JsonNode detail = root.path("detail");
+                if (detail.isArray() && !detail.isEmpty()) {
+                    StringBuilder parts = new StringBuilder();
+                    for (JsonNode item : detail) {
+                        if (parts.length() > 0) {
+                            parts.append("; ");
+                        }
+                        parts.append(item.path("loc").toString()).append(" ").append(item.path("msg").asText(""));
+                    }
+                    message = parts.toString();
+                } else {
+                    message = detail.asText("");
+                }
+            }
             message = message.trim();
             if (message.length() > 300) {
                 message = message.substring(0, 300);
@@ -678,7 +973,10 @@ public class MusicGenerationService {
         return Math.min(100, Math.max(1, size));
     }
 
-    private record MusicResult(byte[] bytes, Integer sampleRate, Integer channels, Long elapsedMs) {
+    /** 本次生成的服务档案：接口风格 + 服务地址 + 模型名称 + API Key（协议档案解析出的不可变快照） */
+    private record MusicServiceProfile(String apiStyle, String baseUrl, String model, String apiKey) {}
+
+    private record MusicResult(byte[] bytes, Integer sampleRate, Integer channels, Long elapsedMs, String format) {
     }
 
     /** 解码后的音频与可选元数据。 */

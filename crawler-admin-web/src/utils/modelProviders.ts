@@ -10,6 +10,7 @@ export interface ModelProvider {
   rerankModelCount?: number
   ttsModelCount?: number
   asrModelCount?: number
+  musicModelCount?: number
 }
 
 export const PROVIDER_TYPE_LABELS: Record<string, string> = {
@@ -20,17 +21,24 @@ export const PROVIDER_TYPE_LABELS: Record<string, string> = {
   voyage: 'Voyage AI',
   jina: 'Jina AI',
   cohere: 'Cohere',
-  siliconflow: 'SiliconFlow'
+  siliconflow: 'SiliconFlow',
+  audiocpp: 'audio.cpp（本地音频推理）'
 }
+
+/** audio.cpp 本地推理服务（audiocpp_server）：默认无鉴权，TTS/ASR 模型无需配置 API Key。 */
+export const AUDIOCPP_PROVIDER_TYPE = 'audiocpp'
+
+export const isAudioCppProvider = (providerType: string) => providerType === AUDIOCPP_PROVIDER_TYPE
 
 /** 各类模型可选的供应商类型，与 AI 服务 ModelProviderService 的校验保持一致。 */
 export const CHAT_PROVIDER_TYPES = ['openai', 'vllm', 'ollama']
 export const VECTOR_PROVIDER_TYPES = ['openai', 'ollama']
 export const RERANK_PROVIDER_TYPES = ['openai', 'dashscope', 'voyage', 'jina', 'cohere', 'siliconflow']
-export const TTS_PROVIDER_TYPES = ['openai', 'dashscope', 'siliconflow']
-export const ASR_PROVIDER_TYPES = ['openai', 'dashscope', 'siliconflow']
+export const TTS_PROVIDER_TYPES = ['openai', 'dashscope', 'siliconflow', AUDIOCPP_PROVIDER_TYPE]
+export const ASR_PROVIDER_TYPES = ['openai', 'dashscope', 'siliconflow', AUDIOCPP_PROVIDER_TYPE]
 export const ALL_PROVIDER_TYPES = [
-  'openai', 'vllm', 'ollama', 'dashscope', 'voyage', 'jina', 'cohere', 'siliconflow'
+  'openai', 'vllm', 'ollama', 'dashscope', 'voyage', 'jina', 'cohere', 'siliconflow',
+  AUDIOCPP_PROVIDER_TYPE
 ]
 
 export const providerTypeLabel = (providerType: string) =>

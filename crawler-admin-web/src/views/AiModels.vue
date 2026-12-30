@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h2>模型管理</h2>
-        <p>统一管理供应商以及大语言模型、向量模型、重排模型、TTS 和 ASR 模型配置。</p>
+        <p>统一管理供应商以及大语言模型、向量模型、重排模型、TTS、ASR 和音乐生成模型配置。</p>
       </div>
     </div>
     <el-tabs :model-value="activeTab" @tab-change="changeTab">
@@ -25,6 +25,9 @@
       <el-tab-pane label="语音识别（ASR）" name="asr" lazy>
         <AiAsrModels embedded />
       </el-tab-pane>
+      <el-tab-pane label="音乐生成" name="music" lazy>
+        <AiMusicModels embedded />
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -38,12 +41,13 @@ import AiRerankModels from '@/views/AiRerankModels.vue'
 import AiTtsModels from '@/views/AiTtsModels.vue'
 import AiAsrModels from '@/views/AiAsrModels.vue'
 import AiModelProviders from '@/views/AiModelProviders.vue'
+import AiMusicModels from '@/views/AiMusicModels.vue'
 
 const route = useRoute()
 const router = useRouter()
 const activeTab = computed(() => {
   if (route.query.tab === 'provider' || route.query.tab === 'vector' || route.query.tab === 'rerank'
-    || route.query.tab === 'tts' || route.query.tab === 'asr') {
+    || route.query.tab === 'tts' || route.query.tab === 'asr' || route.query.tab === 'music') {
     return route.query.tab
   }
   return 'chat'

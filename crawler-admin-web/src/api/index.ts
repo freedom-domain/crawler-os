@@ -148,6 +148,7 @@ export const deleteTtsHistory = (id: string) => request.delete(`/ai/tts/history/
 // 音乐生成：生成、历史、音频与删除（生成耗时不可预知，接口不设超时限制）
 export const musicGenerate = (data: {
   name?: string
+  style?: string
   prompt: string
   lyrics?: string
   durationSec?: number
@@ -156,19 +157,24 @@ export const musicGenerate = (data: {
   samplerMode?: string
   loopDepth?: number
   language?: string
+  protocolId?: number
 }) => request.post('/ai/music/generate', data, { timeout: 0 })
-export const musicHistoryPage = (params: { page: number; pageSize: number; keyword?: string }) =>
+export const musicHistoryPage = (params: { page: number; pageSize: number; keyword?: string; style?: string }) =>
   request.get('/ai/music/history', { params })
 export const musicHistoryDetail = (id: string) => request.get(`/ai/music/history/${id}`)
 export const musicAssist = (data: {
   type: 'name' | 'description' | 'lyrics'
   name?: string
+  style?: string
   prompt?: string
   lyrics?: string
   chatModelId?: string
 }) => request.post('/ai/music/assist', data)
 export const musicAssistAll = (data: {
   name?: string
+  theme?: string
+  mood?: string
+  instrument?: string
   style?: string
   prompt?: string
   lyrics?: string
@@ -192,12 +198,31 @@ export const deleteMusicHistoryBatch = (ids: (string | number)[]) =>
   request.delete('/ai/music/history/batch', { data: { ids } })
 // 音乐生成接口配置（ACE music 服务地址/模型/API Key，仅管理员）
 export const getMusicConfig = () => request.get('/ai/music/config')
-export const updateMusicConfig = (data: {
-  baseUrl?: string
-  model?: string
+export const updateMusicConfig = (data: Record<string, unknown>) => request.put('/ai/music/config', data)
+
+/** 音乐生成模型（协议档案）：服务地址与默认 API Key 来自所选供应商，生成表单按此选择 */
+export const musicProtocols = () => request.get('/ai/music/protocols')
+export const createMusicProtocol = (data: {
+  name: string
+  apiStyle: string
+  providerId: string | number
+  model: string
   apiKey?: string
   clearApiKey?: boolean
-}) => request.put('/ai/music/config', data)
+  sortOrder?: number
+  enabled?: boolean
+}) => request.post('/ai/music/protocols', data)
+export const updateMusicProtocol = (id: number, data: {
+  name: string
+  apiStyle: string
+  providerId: string | number
+  model: string
+  apiKey?: string
+  clearApiKey?: boolean
+  sortOrder?: number
+  enabled?: boolean
+}) => request.put(`/ai/music/protocols/${id}`, data)
+export const deleteMusicProtocol = (id: number) => request.delete(`/ai/music/protocols/${id}`)
 export const getAsrModels = () => request.get('/ai/rag/asr-models')
 export const getAsrModelPage = (params: AiManagementPageParams) =>
   request.get('/ai/rag/asr-models/page', { params })

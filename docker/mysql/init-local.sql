@@ -314,6 +314,7 @@ CREATE TABLE IF NOT EXISTS ai_music_generation (
     user_id BIGINT NOT NULL COMMENT '生成用户',
     name VARCHAR(128) NOT NULL DEFAULT '' COMMENT '记录名称（可重命名）',
     model_name VARCHAR(128) NOT NULL DEFAULT '' COMMENT '生成时模型名称（快照）',
+    style VARCHAR(128) NOT NULL DEFAULT '' COMMENT '音乐风格（生成时选择，空字符串表示未选择）',
     prompt MEDIUMTEXT NOT NULL COMMENT '音乐风格描述',
     lyrics MEDIUMTEXT NOT NULL COMMENT '歌词（空字符串表示纯音乐）',
     duration_sec INT NOT NULL DEFAULT 30 COMMENT '请求时长（秒）',
@@ -339,13 +340,30 @@ CREATE TABLE IF NOT EXISTS ai_music_generation (
 
 CREATE TABLE IF NOT EXISTS ai_music_config (
     id VARCHAR(64) NOT NULL COMMENT '配置标识：固定 default（单行）',
-    base_url VARCHAR(512) NOT NULL DEFAULT '' COMMENT '音乐生成服务基础地址',
-    model VARCHAR(128) NOT NULL DEFAULT 'ace_music' COMMENT '模型名称',
-    api_key VARCHAR(1024) NOT NULL DEFAULT '' COMMENT 'API Key（服务未鉴权时留空）',
+    music_assist_name_tokens INT NOT NULL DEFAULT 1000 COMMENT 'AI 辅助 Token 预算：名称',
+    music_assist_description_tokens INT NOT NULL DEFAULT 1500 COMMENT 'AI 辅助 Token 预算：描述',
+    music_assist_lyrics_tokens INT NOT NULL DEFAULT 3000 COMMENT 'AI 辅助 Token 预算：歌词',
+    music_assist_all_tokens INT NOT NULL DEFAULT 8000 COMMENT 'AI 辅助 Token 预算：一键生成',
+    music_assist_duration_tokens INT NOT NULL DEFAULT 1000 COMMENT 'AI 辅助 Token 预算：时长推荐',
     create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='音乐生成接口配置';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='音乐生成接口配置（Token 预算；服务地址/模型/API Key 见 ai_music_protocol）';
+
+CREATE TABLE IF NOT EXISTS ai_music_protocol (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    name VARCHAR(64) NOT NULL COMMENT '协议名称（生成表单下拉显示）',
+    api_style VARCHAR(32) NOT NULL COMMENT '接口风格：acestep15=ACE-Step 1.5 异步任务 API，ace=旧版 /v1/tasks/run 同步 API',
+    provider_id BIGINT NULL COMMENT '供应商 ID（关联后服务地址与 API Key 跟随供应商；为空表示档案直接配置）',
+    base_url VARCHAR(512) NOT NULL DEFAULT '' COMMENT '服务基础地址（关联供应商时同步供应商地址）',
+    model VARCHAR(128) NOT NULL DEFAULT '' COMMENT '模型名称',
+    api_key VARCHAR(1024) NOT NULL DEFAULT '' COMMENT 'API Key（服务未鉴权时留空）',
+    sort_order INT NOT NULL DEFAULT 0 COMMENT '排序（生成表单下拉升序）',
+    enabled TINYINT NOT NULL DEFAULT 1 COMMENT '启用：1=启用 0=停用',
+    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='音乐生成协议档案';
 
 CREATE TABLE IF NOT EXISTS ai_model_provider (
     id BIGINT NOT NULL AUTO_INCREMENT,

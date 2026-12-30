@@ -18,6 +18,8 @@ public class AiMusicGeneration {
     private Long userId;
     private String name;
     private String modelName;
+    /** 音乐风格（生成时选择，空字符串表示未选择） */
+    private String style;
     private String prompt;
     private String lyrics;
     private Integer durationSec;

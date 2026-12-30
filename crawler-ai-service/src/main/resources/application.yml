@@ -61,10 +61,13 @@ app:
       incremental-sync:
         enabled: ${RAG_INCREMENTAL_SYNC_ENABLED:true}
         interval-ms: ${RAG_INCREMENTAL_SYNC_INTERVAL_MS:300000}
-    # 音乐生成（ACE music）：/v1/tasks/run 服务地址、模型名称、API Key（生成接口不设超时）
+    # 音乐生成：双协议档案——ACE-Step 1.5（base-url/model，主协议）与 ACE music 旧版（ace-base-url/ace-model），
+    # API Key 共用；实际生效以数据库接口配置为准（启动加载应用，保存即生效）
     music:
-      base-url: ${ACE_MUSIC_BASE_URL:http://192.168.31.2:8989}
-      model: ${ACE_MUSIC_MODEL:ace_music}
+      base-url: ${ACE_MUSIC_BASE_URL:http://192.168.31.2:8191}
+      model: ${ACE_MUSIC_MODEL:acestep-v15-turbo}
+      ace-base-url: ${ACE_MUSIC_LEGACY_BASE_URL:http://192.168.31.2:8989}
+      ace-model: ${ACE_MUSIC_LEGACY_MODEL:ace_music}
       api-key: ${ACE_MUSIC_API_KEY:}
     # 检索决策层：Query 意图识别 → 召回策略选择（混合检索/语义改写/精确召回）→ 动态 TopK → 相关性门控
     retrieval:

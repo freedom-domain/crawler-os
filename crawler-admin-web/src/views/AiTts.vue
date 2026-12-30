@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h2>语音合成</h2>
-        <p>使用已配置 API Key 的 TTS 模型把文本合成为语音，可播放、下载并管理生成历史。</p>
+        <p>使用 TTS 模型把文本合成为语音，可播放、下载并管理生成历史。</p>
       </div>
     </div>
 
@@ -19,16 +19,16 @@
                   :key="model.id"
                   :label="model.name"
                   :value="model.id"
-                  :disabled="!model.apiKeyConfigured"
+                  :disabled="!isModelUsable(model)"
                 >
                   <span>{{ model.name }}</span>
                   <span class="option-meta">
-                    {{ model.ttsModel }}{{ model.apiKeyConfigured ? '' : ' · 未配置 API Key' }}
+                    {{ model.ttsModel }}{{ isModelUsable(model) ? '' : ' · 未配置 API Key' }}
                   </span>
                 </el-option>
               </el-select>
               <div class="form-hint">
-                仅已配置 API Key 的模型可参与合成；可在「模型管理 - 语音合成（TTS）」标签页添加模型。
+                audio.cpp 供应商的模型无需配置 API Key，其余模型须已配置 API Key 才可参与合成；可在「模型管理 - 语音合成（TTS）」标签页添加模型。
               </div>
             </el-form-item>
             <el-form-item label="音色（可选）">
@@ -151,6 +151,7 @@ import {
 } from '@/api'
 import { confirm } from '@/utils/confirm'
 import { formatDateTime } from '@/utils/dateTime'
+import { isAudioCppProvider } from '@/utils/modelProviders'
 
 const models = ref<any[]>([])
 const modelId = ref('')
@@ -169,12 +170,15 @@ const size = ref(15)
 const total = ref(0)
 const keyword = ref('')
 
+// audio.cpp 本地服务默认无鉴权，未配置 API Key 也可参与合成
+const isModelUsable = (model: any) => model.apiKeyConfigured || isAudioCppProvider(model.ttsProvider)
+
 const loadModels = async () => {
   try {
     const res: any = await getTtsModels()
     models.value = res.data || []
     if (!modelId.value || !models.value.some((m: any) => m.id === modelId.value)) {
-      const usable = models.value.find((m: any) => m.apiKeyConfigured)
+      const usable = models.value.find((m: any) => isModelUsable(m))
       modelId.value = usable ? usable.id : ''
     }
   } catch {

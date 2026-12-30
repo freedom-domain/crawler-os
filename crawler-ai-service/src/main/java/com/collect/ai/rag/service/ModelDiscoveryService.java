@@ -37,6 +37,9 @@ import java.util.function.Function;
 public class ModelDiscoveryService {
 
     private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+    /** audio.cpp /v1/models 返回全部任务的条目：按类型拉取模型时用 task 字段过滤（TTS 含语音克隆任务）。 */
+    private static final Set<String> TTS_DISCOVER_TASKS = Set.of("tts", "clon");
+    private static final Set<String> ASR_DISCOVER_TASKS = Set.of("asr");
     private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NEVER)
@@ -57,7 +60,7 @@ public class ModelDiscoveryService {
                     if (model == null) throw new BizException("向量模型不存在");
                     return model.getApiKey();
                 });
-        return fetchModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey());
+        return fetchModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey(), null);
     }
 
     public List<String> discoverChatModels(ModelDiscoveryRequest request) {
@@ -67,7 +70,7 @@ public class ModelDiscoveryService {
                     if (model == null) throw new BizException("聊天模型不存在");
                     return model.getApiKey();
                 });
-        return fetchModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey());
+        return fetchModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey(), null);
     }
 
     public List<String> discoverRerankModels(ModelDiscoveryRequest request) {
@@ -87,7 +90,8 @@ public class ModelDiscoveryService {
                     if (model == null) throw new BizException("TTS 模型不存在");
                     return model.getApiKey();
                 });
-        return fetchModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey());
+        return fetchModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey(),
+                discoverTaskFilter(endpoint.provider(), TTS_DISCOVER_TASKS));
     }
 
     public List<String> discoverAsrModels(ModelDiscoveryRequest request) {
@@ -97,7 +101,13 @@ public class ModelDiscoveryService {
                     if (model == null) throw new BizException("ASR 模型不存在");
                     return model.getApiKey();
                 });
-        return fetchModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey());
+        return fetchModels(endpoint.provider(), endpoint.baseUrl(), endpoint.apiKey(),
+                discoverTaskFilter(endpoint.provider(), ASR_DISCOVER_TASKS));
+    }
+
+    /** audio.cpp 的模型列表包含全部任务条目，按模型类型拉取时过滤任务；其余供应商不过滤。 */
+    private static Set<String> discoverTaskFilter(String provider, Set<String> tasks) {
+        return ModelProviderService.isAudioCpp(provider) ? tasks : null;
     }
 
     /** 拉取模型列表的目标端点：优先使用所选供应商，其次使用请求中显式给出的提供方与地址（兼容旧调用）。 */
@@ -147,7 +157,7 @@ public class ModelDiscoveryService {
                 if (bytes.length > MAX_RESPONSE_BYTES) {
                     throw new BizException("重排模型列表响应超过允许大小");
                 }
-                return parseModelNames(objectMapper.readTree(new String(bytes, StandardCharsets.UTF_8)), false);
+                return parseModelNames(objectMapper.readTree(new String(bytes, StandardCharsets.UTF_8)), false, null);
             }
         } catch (BizException e) {
             throw e;
@@ -200,7 +210,7 @@ public class ModelDiscoveryService {
         }
     }
 
-    private List<String> fetchModels(String provider, String baseUrl, String apiKey) {
+    private List<String> fetchModels(String provider, String baseUrl, String apiKey, Set<String> taskFilter) {
         try {
             URI requestUri = createModelsUri(provider, baseUrl);
             HttpRequest.Builder request = HttpRequest.newBuilder()
@@ -221,7 +231,7 @@ public class ModelDiscoveryService {
                     throw new BizException("模型列表响应超过允许大小");
                 }
                 return parseModelNames(objectMapper.readTree(new String(bytes, StandardCharsets.UTF_8)),
-                        "ollama".equalsIgnoreCase(provider));
+                        "ollama".equalsIgnoreCase(provider), taskFilter);
             }
         } catch (BizException e) {
             throw e;
@@ -233,7 +243,7 @@ public class ModelDiscoveryService {
         }
     }
 
-    private static URI createModelsUri(String provider, String baseUrl) throws Exception {
+    static URI createModelsUri(String provider, String baseUrl) throws Exception {
         URI baseUri = URI.create(baseUrl.trim());
         String scheme = baseUri.getScheme();
         if (!Set.of("http", "https").contains(scheme == null ? "" : scheme.toLowerCase(Locale.ROOT))
@@ -249,13 +259,17 @@ public class ModelDiscoveryService {
             path = path.replaceFirst("(?i)/v1$", "");
             modelsPath = path + "/api/tags";
         } else {
+            if (ModelProviderService.isAudioCpp(provider) && !path.matches("(?i).*/v[0-9]+$")) {
+                // audio.cpp 的模型列表接口位于 /v1 下：服务地址未带版本前缀时自动补全
+                path = path + "/v1";
+            }
             modelsPath = path + "/models";
         }
         return new URI(scheme.toLowerCase(Locale.ROOT), null, baseUri.getHost(),
                 baseUri.getPort(), modelsPath, null, null);
     }
 
-    private List<String> parseModelNames(JsonNode root, boolean ollama) {
+    static List<String> parseModelNames(JsonNode root, boolean ollama, Set<String> taskFilter) {
         JsonNode models = root.path(ollama ? "models" : "data");
         if (!ollama && !models.isArray()) {
             models = root.path("models");
@@ -269,7 +283,16 @@ public class ModelDiscoveryService {
             if (name.isEmpty() && !ollama) {
                 name = model.path("name").asText("").trim();
             }
-            if (!name.isEmpty() && name.length() <= 256) names.add(name);
+            if (name.isEmpty()) continue;
+            // audio.cpp 模型条目带 task 字段：按类型拉取时只保留对应任务的模型；
+            // audio.cpp 的条目均携带 task，无 task 字段的条目不列出，避免混入其他任务的模型
+            if (taskFilter != null && !ollama) {
+                String task = model.path("task").asText("").trim().toLowerCase(Locale.ROOT);
+                if (!taskFilter.contains(task)) {
+                    continue;
+                }
+            }
+            if (name.length() <= 256) names.add(name);
             if (names.size() >= 1000) break;
         }
         return new ArrayList<>(names);

@@ -8,9 +8,12 @@ import com.collect.ai.rag.dto.MusicConfigRequest;
 import com.collect.ai.rag.dto.MusicConfigResponse;
 import com.collect.ai.rag.dto.MusicGenerateRequest;
 import com.collect.ai.rag.dto.MusicGenerationResponse;
+import com.collect.ai.rag.dto.MusicProtocolRequest;
+import com.collect.ai.rag.dto.MusicProtocolResponse;
 import com.collect.ai.rag.dto.MusicRenameRequest;
 import com.collect.ai.rag.service.MusicGenerationService;
 import com.collect.ai.rag.service.MusicConfigService;
+import com.collect.ai.rag.service.MusicProtocolService;
 import com.collect.ai.rag.service.RagService;
 import com.collect.common.exception.BizException;
 import com.collect.common.result.R;
@@ -42,6 +45,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 @Tag(name = "AI 音乐生成")
 @RestController
@@ -51,6 +55,7 @@ public class MusicController {
 
     private final MusicGenerationService musicGenerationService;
     private final MusicConfigService musicConfigService;
+    private final MusicProtocolService musicProtocolService;
     private final RagService ragService;
 
     @Operation(summary = "提交音乐生成")
@@ -65,9 +70,10 @@ public class MusicController {
     public R<IPage<MusicGenerationResponse>> history(
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "15") long pageSize,
-            @RequestParam(required = false) String keyword) {
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String style) {
         requireMusicPermission();
-        return R.ok(musicGenerationService.page(LoginUtils.getUserId(), page, pageSize, keyword));
+        return R.ok(musicGenerationService.page(LoginUtils.getUserId(), page, pageSize, keyword, style));
     }
 
     @Operation(summary = "查询单条生成记录（轮询生成中任务用）")
@@ -82,7 +88,7 @@ public class MusicController {
     public R<String> assist(@RequestBody MusicAssistRequest request) {
         requireMusicPermission();
         return R.ok(ragService.generateMusicAssistText(
-                request.getType(), request.getName(), request.getPrompt(), request.getLyrics(),
+                request.getType(), request.getName(), request.getStyle(), request.getPrompt(), request.getLyrics(),
                 request.getChatModelId()));
     }
 
@@ -99,7 +105,7 @@ public class MusicController {
     public R<MusicAssistAllResponse> assistAll(@RequestBody MusicAssistRequest request) {
         requireMusicPermission();
         return R.ok(ragService.generateMusicAssistAll(
-                request.getName(), request.getStyle(), request.getPrompt(), request.getLyrics(), request.getChatModelId()));
+                request.getName(), request.getTheme(), request.getMood(), request.getInstrument(), request.getStyle(), request.getPrompt(), request.getLyrics(), request.getChatModelId()));
     }
 
     @Operation(summary = "播放生成音频（支持 Range 流式播放）")
@@ -170,6 +176,36 @@ public class MusicController {
     public R<MusicConfigResponse> updateConfig(@RequestBody MusicConfigRequest request) {
         requireAdmin();
         return R.ok(musicConfigService.update(request));
+    }
+
+    @Operation(summary = "查询音乐生成协议档案")
+    @GetMapping("/protocols")
+    public R<List<MusicProtocolResponse>> listProtocols() {
+        requireMusicPermission();
+        return R.ok(musicProtocolService.listAll());
+    }
+
+    @Operation(summary = "创建音乐生成协议档案")
+    @PostMapping("/protocols")
+    public R<MusicProtocolResponse> createProtocol(@RequestBody MusicProtocolRequest request) {
+        requireAdmin();
+        return R.ok(musicProtocolService.create(request));
+    }
+
+    @Operation(summary = "更新音乐生成协议档案")
+    @PutMapping("/protocols/{id}")
+    public R<MusicProtocolResponse> updateProtocol(@PathVariable Long id,
+                                                   @RequestBody MusicProtocolRequest request) {
+        requireAdmin();
+        return R.ok(musicProtocolService.update(id, request));
+    }
+
+    @Operation(summary = "删除音乐生成协议档案")
+    @DeleteMapping("/protocols/{id}")
+    public R<Void> deleteProtocol(@PathVariable Long id) {
+        requireAdmin();
+        musicProtocolService.delete(id);
+        return R.ok();
     }
 
     private void requireMusicPermission() {

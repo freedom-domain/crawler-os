@@ -1,34 +1,30 @@
 <template>
   <div v-loading="loading" class="music-config-panel">
-    <p class="config-hint">管理 ACE music 音乐生成服务的服务地址、模型名称与 API Key；保存后立即生效。</p>
+    <p class="config-hint">配置音乐 AI 辅助生成的 Token 预算，保存后立即生效；音乐生成模型（供应商、服务地址、模型与 API Key）在模型管理页「音乐生成」标签维护。</p>
 
     <el-form label-position="top" class="music-config-form" @submit.prevent>
-      <el-form-item label="服务地址">
-        <el-input
-          v-model="form.baseUrl"
-          placeholder="例如 http://192.168.31.2:8989"
-          clearable
-        />
-      </el-form-item>
-      <el-form-item label="模型名称">
-        <el-input v-model="form.model" placeholder="例如 ace_music" clearable />
-      </el-form-item>
-      <el-form-item label="API Key">
-        <el-input
-          v-model="form.apiKey"
-          type="password"
-          show-password
-          :disabled="form.clearApiKey"
-          :placeholder="apiKeyConfigured ? '已配置，留空保持不变' : '服务未鉴权时留空'"
-        />
-        <el-checkbox v-model="form.clearApiKey" :disabled="!apiKeyConfigured">
-          清除已保存的 API Key
-        </el-checkbox>
-      </el-form-item>
+      <el-divider content-position="left">AI 辅助 Token 预算</el-divider>
+      <div class="token-budget-grid">
+        <el-form-item label="AI 名称">
+          <el-input-number v-model="form.musicAssistNameTokens" :min="128" :max="32768" :step="100" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="AI 描述">
+          <el-input-number v-model="form.musicAssistDescriptionTokens" :min="128" :max="32768" :step="100" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="AI 歌词">
+          <el-input-number v-model="form.musicAssistLyricsTokens" :min="128" :max="32768" :step="100" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="一键生成">
+          <el-input-number v-model="form.musicAssistAllTokens" :min="128" :max="32768" :step="100" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="时长推荐">
+          <el-input-number v-model="form.musicAssistDurationTokens" :min="128" :max="32768" :step="100" controls-position="right" />
+        </el-form-item>
+      </div>
     </el-form>
 
     <div class="form-actions">
-      <el-button :disabled="loading || saving" @click="loadConfig">重新加载</el-button>
+      <el-button :disabled="loading || saving" @click="loadAll">重新加载</el-button>
       <el-button type="primary" :loading="saving" :disabled="loading" @click="saveConfig">
         保存配置
       </el-button>
@@ -39,26 +35,28 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getMusicConfig, updateMusicConfig } from '@/api'
+import {
+  getMusicConfig,
+  updateMusicConfig
+} from '@/api'
 
-/** 是否已配置 API Key（Key 本身不返回，仅显示状态） */
-const apiKeyConfigured = ref(false)
 const loading = ref(false)
 const saving = ref(false)
+
 const form = reactive({
-  baseUrl: '',
-  model: '',
-  apiKey: '',
-  clearApiKey: false
+  musicAssistNameTokens: 1000,
+  musicAssistDescriptionTokens: 1500,
+  musicAssistLyricsTokens: 3000,
+  musicAssistAllTokens: 8000,
+  musicAssistDurationTokens: 1000
 })
 
 const applyConfig = (data: any) => {
-  apiKeyConfigured.value = !!data?.apiKeyConfigured
-  form.baseUrl = data?.baseUrl || ''
-  form.model = data?.model || ''
-  // 密钥不回显：每次加载后输入框为空，留空表示保持不变
-  form.apiKey = ''
-  form.clearApiKey = false
+  form.musicAssistNameTokens = data?.musicAssistNameTokens ?? 1000
+  form.musicAssistDescriptionTokens = data?.musicAssistDescriptionTokens ?? 1500
+  form.musicAssistLyricsTokens = data?.musicAssistLyricsTokens ?? 3000
+  form.musicAssistAllTokens = data?.musicAssistAllTokens ?? 8000
+  form.musicAssistDurationTokens = data?.musicAssistDurationTokens ?? 1000
 }
 
 const loadConfig = async () => {
@@ -74,21 +72,15 @@ const loadConfig = async () => {
 }
 
 const saveConfig = async () => {
-  const baseUrl = form.baseUrl.trim()
-  const model = form.model.trim()
-  if (!baseUrl) {
-    ElMessage.warning('请输入服务地址')
-    return
-  }
-  if (!model) {
-    ElMessage.warning('请输入模型名称')
-    return
-  }
   saving.value = true
   try {
-    const payload: Record<string, unknown> = { baseUrl, model }
-    if (form.clearApiKey) payload.clearApiKey = true
-    else if (form.apiKey.trim()) payload.apiKey = form.apiKey.trim()
+    const payload: Record<string, unknown> = {
+      musicAssistNameTokens: form.musicAssistNameTokens,
+      musicAssistDescriptionTokens: form.musicAssistDescriptionTokens,
+      musicAssistLyricsTokens: form.musicAssistLyricsTokens,
+      musicAssistAllTokens: form.musicAssistAllTokens,
+      musicAssistDurationTokens: form.musicAssistDurationTokens
+    }
     const response: any = await updateMusicConfig(payload)
     if (!response) return
     applyConfig(response.data)
@@ -100,8 +92,12 @@ const saveConfig = async () => {
   }
 }
 
+const loadAll = () => {
+  loadConfig()
+}
+
 // 抽屉使用 destroy-on-close：每次打开重新挂载即加载最新配置
-onMounted(loadConfig)
+onMounted(loadAll)
 </script>
 
 <style scoped>
@@ -118,15 +114,17 @@ onMounted(loadConfig)
   line-height: 1.6;
 }
 
+/* AI 辅助 Token 预算：两列网格 */
+.token-budget-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+
 .form-actions {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
   margin-top: 4px;
-}
-
-.music-config-form :deep(.el-checkbox) {
-  display: flex;
-  margin-top: 8px;
 }
 </style>

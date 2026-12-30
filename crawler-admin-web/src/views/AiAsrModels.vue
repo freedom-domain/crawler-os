@@ -113,6 +113,12 @@
               {{ providerTypeLabel(selectedProvider.providerType) }} · {{ selectedProvider.baseUrl }}
             </small>
             <small v-else class="field-hint">服务地址与 API Key 来自所选供应商，可先切换到“供应商管理”新增。</small>
+            <small
+              v-if="selectedProvider && isAudioCppProvider(selectedProvider.providerType)"
+              class="field-hint"
+            >
+              audio.cpp 本地推理服务默认无鉴权，API Key 可留空；服务地址未带 /v1 前缀时会自动补全；拉取模型按 asr 任务过滤。
+            </small>
           </el-form-item>
           <el-form-item label="模型名称" prop="asrModel">
             <div class="model-picker">
@@ -187,7 +193,8 @@ import {
   getModelProviders
 } from '@/api'
 import {
-  ASR_PROVIDER_TYPES, providerOptionLabel, providerTypeLabel, uniqueCopyName, type ModelProvider
+  ASR_PROVIDER_TYPES, isAudioCppProvider, providerOptionLabel, providerTypeLabel, uniqueCopyName,
+  type ModelProvider
 } from '@/utils/modelProviders'
 
 defineProps<{ embedded?: boolean }>()

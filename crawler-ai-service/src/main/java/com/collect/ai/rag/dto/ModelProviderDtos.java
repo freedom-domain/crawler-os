@@ -32,5 +32,6 @@ public final class ModelProviderDtos {
         private int rerankModelCount;
         private int ttsModelCount;
         private int asrModelCount;
+        private int musicModelCount;
     }
 }

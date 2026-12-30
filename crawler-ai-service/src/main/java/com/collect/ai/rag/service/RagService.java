@@ -21,6 +21,7 @@ import com.collect.ai.rag.chunk.AstChunker;
 import com.collect.ai.rag.chunk.IntelligentChunker;
 import com.collect.ai.rag.chunk.SemanticChunker;
 import com.collect.ai.rag.config.RagProperties;
+import com.collect.ai.rag.config.MusicProperties;
 import com.collect.ai.rag.config.RetrievalStrategyProperties;
 import com.collect.ai.rag.retrieval.QueryIntent;
 import com.collect.ai.rag.retrieval.QueryPlanner;
@@ -154,6 +155,7 @@ public class RagService {
             Pattern.compile("^(#{1,6})\\s+(.+?)\\s*#*\\s*$");
 
     private final RagProperties properties;
+    private final MusicProperties musicProperties;
     private final ObjectMapper objectMapper;
     private final SpiderMapper spiderMapper;
     private final AiRagExcludedDocumentMapper excludedDocumentMapper;
@@ -1991,42 +1993,55 @@ public class RagService {
     }
 
     /**
+     * 音乐辅助 token 预算钳制：不超过「配置的上下文长度 - 1024 预留」，避免 prompt+预算
+     * 超出模型上下文导致 API 报错；预算本身边际放大，给推理模型留出思考空间
+     * （思考 token 同样计入 max_tokens/num_predict，预算过小会思考耗满导致 content 为空或输出截断）。
+     */
+    private static int assistMaxTokens(RagProperties.Rag rag, int desired) {
+        int context = rag.getContextLength() > 0 ? rag.getContextLength() : 8192;
+        return Math.min(desired, Math.max(512, context - 1024));
+    }
+
+    /**
      * AI 辅助生成音乐文本（歌词 / 风格描述 / 名称）：复用 RAG 聊天模型配置，
      * 结合表单已有上下文（名称/描述/歌词）生成目标字段内容，供音乐生成表单使用。
      */
-    public String generateMusicAssistText(String type, String name, String prompt, String lyrics, Long chatModelId) {
+    public String generateMusicAssistText(String type, String name, String style, String prompt, String lyrics, Long chatModelId) {
         String task = type == null ? "" : type.trim().toLowerCase();
+        RagProperties.Rag rag = assistRagConfig(chatModelId);
         String systemPrompt;
         String taskHint;
         int maxTokens;
         switch (task) {
             case "lyrics" -> {
-                systemPrompt = "你是一位专业的中文歌词创作助手。请根据用户提供的音乐风格描述和歌曲名称创作歌词。"
+                systemPrompt = "你是一位专业的中文歌词创作助手。请根据用户提供的音乐风格、音乐风格描述和歌曲名称创作歌词。"
                         + "要求：用 [前奏]、[主歌]、[副歌]、[Bridge]、[尾奏] 等段落标记组织结构；"
                         + "歌词贴合风格描述的情绪与意境，语言优美、有画面感；"
                         + "只输出歌词正文，不要输出任何解释、标题或 Markdown 标记。";
                 taskHint = "请据此创作一首完整的歌词。";
-                maxTokens = 1500;
+                maxTokens = musicProperties.getMusicAssistLyricsTokens();
             }
             case "description" -> {
                 systemPrompt = "你是一位音乐风格描述专家，为 AI 音乐生成模型撰写详细的音乐风格提示词。"
+                        + "若用户指定了音乐风格，描述须以该风格为核心展开；"
                         + "要求：涵盖曲风/流派、情绪氛围、主要乐器、节奏速度、人声类型等要素；"
                         + "描述具体、专业、富有画面感，风格术语可中英混合；"
                         + "只输出风格描述文本，不要输出解释或 Markdown 标记。";
                 taskHint = "请据此生成一段用于 AI 音乐生成的风格描述。";
-                maxTokens = 600;
+                maxTokens = musicProperties.getMusicAssistDescriptionTokens();
             }
             case "name" -> {
-                systemPrompt = "你是一位歌曲命名助手。请根据用户提供的音乐风格描述和歌词，"
+                systemPrompt = "你是一位歌曲命名助手。请根据用户提供的音乐风格、音乐风格描述和歌词，"
                         + "为歌曲起一个简洁、贴切、有意境的中文名称（不超过 20 字）。"
                         + "只输出名称本身，不要引号、书名号或任何解释。";
                 taskHint = "请为这首歌起一个名称。";
-                maxTokens = 200;
+                maxTokens = musicProperties.getMusicAssistNameTokens();
             }
             default -> throw new BizException("不支持的生成类型: " + type);
         }
 
         StringBuilder user = new StringBuilder();
+        if (assistHasText(style)) user.append("音乐风格：").append(style.trim()).append('\n');
         if (assistHasText(prompt)) user.append("音乐风格描述：").append(prompt.trim()).append('\n');
         if (assistHasText(name)) user.append("歌曲名称：").append(name.trim()).append('\n');
         if (assistHasText(lyrics)) user.append("歌词：\n").append(lyrics.trim()).append('\n');
@@ -2034,20 +2049,20 @@ public class RagService {
         user.append(taskHint);
 
         try {
-            RagProperties.Rag rag = assistRagConfig(chatModelId);
             ObjectNode body = objectMapper.createObjectNode();
             body.put("model", rag.getChatModel());
             ArrayNode messages = body.putArray("messages");
             messages.addObject().put("role", "system").put("content", systemPrompt);
             messages.addObject().put("role", "user").put("content", user.toString());
             boolean ollama = "ollama".equalsIgnoreCase(rag.getChatProvider());
+            int tokens = assistMaxTokens(rag, maxTokens);
             if (ollama) {
                 body.put("stream", false);
                 body.putObject("options").put("num_ctx", rag.getContextLength())
-                        .put("num_predict", maxTokens).put("temperature", 0.9);
+                        .put("num_predict", tokens).put("temperature", 0.9);
             } else {
                 body.put("temperature", 0.9);
-                body.put("max_tokens", maxTokens);
+                body.put("max_tokens", tokens);
             }
 
             String path = ollama ? "/api/chat" : "/chat/completions";
@@ -2081,8 +2096,9 @@ public class RagService {
      */
     public Integer generateMusicDurationRecommend(String name, String prompt, String lyrics, Long chatModelId) {
         String systemPrompt = "你是一位音乐制作顾问，为 AI 音乐生成推荐合适的歌曲时长。"
-                + "根据歌词篇幅与风格节奏判断：歌词篇幅长、叙事完整或铺陈较多的歌曲时长适当延长，"
-                + "短小精悍或循环性强的歌曲适当缩短；常规歌曲建议在 60-300 秒之间。"
+                + "时长必须与歌词篇幅恰好匹配：短于歌词所需会压缩歌词，"
+                + "长于歌词所需会让模型用重复段落填充、导致歌曲内容重复；"
+                + "请根据歌词篇幅与风格节奏给出恰好匹配的时长，常规歌曲一般在 60-300 秒之间。"
                 + "只输出一个整数（秒），不要输出单位、解释或 Markdown 标记。";
 
         StringBuilder user = new StringBuilder();
@@ -2100,15 +2116,16 @@ public class RagService {
             messages.addObject().put("role", "system").put("content", systemPrompt);
             messages.addObject().put("role", "user").put("content", user.toString());
             boolean ollama = "ollama".equalsIgnoreCase(rag.getChatProvider());
+            int tokens = assistMaxTokens(rag, musicProperties.getMusicAssistDurationTokens());
             if (ollama) {
                 body.put("stream", false);
                 body.putObject("options").put("num_ctx", rag.getContextLength())
-                        .put("num_predict", 1000).put("temperature", 0.7);
+                        .put("num_predict", tokens).put("temperature", 0.7);
             } else {
                 // 数值型输出用较低温度，减少多余文字；预算放宽到 1000：
                 // 推理模型思考先耗 token，预算过小会思考耗满导致 content 为空（同 assist 历史问题）
                 body.put("temperature", 0.7);
-                body.put("max_tokens", 1000);
+                body.put("max_tokens", tokens);
             }
 
             String path = ollama ? "/api/chat" : "/chat/completions";
@@ -2127,15 +2144,16 @@ public class RagService {
                 throw new BizException("AI 未返回内容，请重试");
             }
             String cleaned = cleanAssistContent(content);
-            Matcher matcher = Pattern.compile("\\d{1,4}").matcher(cleaned);
-            if (!matcher.find()) {
+            // 单位感知提取：优先「280秒」/「4分30秒」，避免歌词字数等前置数字被误当作时长
+            Integer seconds = extractDurationSeconds(cleaned);
+            if (seconds == null) {
                 // 记录模型实际返回内容，便于定位无数字输出（如中文数字/答非所问）
                 log.warn("AI 推荐时长返回内容未找到数字: model={}, content={}",
                         safeLogValue(rag.getChatModel(), 128), safeLogValue(cleaned, 200));
                 throw new BizException("AI 未返回有效时长，请重试");
             }
-            int seconds = Integer.parseInt(matcher.group());
-            return Math.min(Math.max(seconds, 1), 600);
+            // 区间钳制：不低于完整演唱下限（防截断），不高于歌词自然时长上限（防重复填充）
+            return MusicDurationEstimator.clampToLyricsRange(seconds, lyrics);
         } catch (BizException e) {
             throw e;
         } catch (Exception e) {
@@ -2149,21 +2167,27 @@ public class RagService {
      * AI 一键生成：根据用户指定的音乐风格（可附补充描述），单次调用聊天模型同时产出
      * 歌曲名称、推荐时长、风格描述与歌词（保证风格一致），供音乐生成表单一次性填充。
      */
-    public MusicAssistAllResponse generateMusicAssistAll(String name, String style, String prompt, String lyrics, Long chatModelId) {
-        if (!assistHasText(prompt) && !assistHasText(style)) {
-            throw new BizException("请先选择音乐风格或输入风格描述");
+    public MusicAssistAllResponse generateMusicAssistAll(String name, String theme, String mood, String instrument, String style, String prompt, String lyrics, Long chatModelId) {
+        if (!assistHasText(prompt) && !assistHasText(style) && !assistHasText(theme) && !assistHasText(mood)
+                && !assistHasText(instrument)) {
+            throw new BizException("请先选择音乐主题/情绪/乐器/风格或输入风格描述");
         }
-        String systemPrompt = "你是一位音乐创作助手。根据用户指定的音乐风格（可附补充描述），一次性创作一首完整的歌曲。"
+        String systemPrompt = "你是一位音乐创作助手。根据用户指定的歌曲主题（若有）、情绪基调（若有）、主导乐器（若有）与音乐风格（可附补充描述），一次性创作一首完整的歌曲。"
                 + "输出一个合法 JSON 对象，且仅输出该 JSON（不要 Markdown 代码围栏、不要任何解释），包含四个字段："
                 + "name=简洁贴切的中文歌曲名称（不超过20字）；"
-                + "duration=歌曲推荐时长（秒，整数，60-300 之间，根据歌词篇幅与风格节奏判断）；"
+                + "duration=歌曲推荐时长（秒，整数，60-300 之间，必须与本次歌词的篇幅恰好匹配："
+                + "过长会让歌曲内容重复填充，过短会压缩歌词）；"
                 + "description=详细的音乐风格描述（涵盖曲风/流派、情绪氛围、主要乐器、节奏速度、人声类型，"
-                + "用于 AI 音乐生成，风格术语可中英混合；若用户指定了音乐风格，须以该风格为核心展开）；"
-                + "lyrics=完整歌词（用 [前奏]、[主歌]、[副歌]、[Bridge]、[尾奏] 等段落标记，贴合风格意境；"
+                + "用于 AI 音乐生成，风格术语可中英混合；若用户指定了音乐风格，须以该风格为核心展开，"
+                + "若指定了情绪，情绪氛围须与之一致；若指定了主导乐器，配器须以该乐器为核心）；"
+                + "lyrics=完整歌词（用 [前奏]、[主歌]、[副歌]、[Bridge]、[尾奏] 等段落标记，贴合主题、情绪与风格意境；"
                 + "若为纯音乐则返回空字符串）。";
 
         StringBuilder user = new StringBuilder();
+        if (assistHasText(theme)) user.append("歌曲主题：").append(theme.trim()).append('\n');
+        if (assistHasText(mood)) user.append("情绪基调：").append(mood.trim()).append('\n');
         if (assistHasText(style)) user.append("音乐风格：").append(style.trim()).append('\n');
+        if (assistHasText(instrument)) user.append("主导乐器：").append(instrument.trim()).append('\n');
         if (assistHasText(prompt)) user.append("音乐风格描述：").append(prompt.trim()).append('\n');
         if (assistHasText(name)) user.append("歌曲名称参考：").append(name.trim()).append('\n');
         if (assistHasText(lyrics)) user.append("歌词参考：\n").append(lyrics.trim()).append('\n');
@@ -2177,13 +2201,15 @@ public class RagService {
             messages.addObject().put("role", "system").put("content", systemPrompt);
             messages.addObject().put("role", "user").put("content", user.toString());
             boolean ollama = "ollama".equalsIgnoreCase(rag.getChatProvider());
+            // 一键生成预算可在 RAG 配置调整（含推理模型思考预算），按上下文长度钳制
+            int tokens = assistMaxTokens(rag, musicProperties.getMusicAssistAllTokens());
             if (ollama) {
                 body.put("stream", false);
                 body.putObject("options").put("num_ctx", rag.getContextLength())
-                        .put("num_predict", 4000).put("temperature", 0.9);
+                        .put("num_predict", tokens).put("temperature", 0.9);
             } else {
                 body.put("temperature", 0.9);
-                body.put("max_tokens", 4000);
+                body.put("max_tokens", tokens);
             }
 
             String path = ollama ? "/api/chat" : "/chat/completions";
@@ -2201,7 +2227,12 @@ public class RagService {
                 logAssistEmptyContent("assist-all", root, rag);
                 throw new BizException("AI 未生成有效内容，请重试");
             }
-            return parseMusicAssistAll(content);
+            MusicAssistAllResponse result = parseMusicAssistAll(content);
+            // 区间钳制：不低于完整演唱下限（防截断），不高于歌词自然时长上限（防重复填充），以本次生成的歌词为准
+            if (result.getDurationSec() != null) {
+                result.setDurationSec(MusicDurationEstimator.clampToLyricsRange(result.getDurationSec(), result.getLyrics()));
+            }
+            return result;
         } catch (BizException e) {
             throw e;
         } catch (Exception e) {
@@ -2212,22 +2243,33 @@ public class RagService {
     }
 
     /** 解析一键生成返回的 JSON（容忍 Markdown 围栏与前后多余文本），映射为名称/推荐时长/描述/歌词。 */
+    /** 一键生成宽松字段提取的正则（容忍 JSON 局部损坏：逐字段独立匹配，不依赖整体语法） */
+    private static final Pattern ASSIST_NAME_FIELD =
+            Pattern.compile("\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"", Pattern.DOTALL);
+    private static final Pattern ASSIST_DESC_FIELD =
+            Pattern.compile("\"(?:description|style_description|prompt)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"", Pattern.DOTALL);
+    private static final Pattern ASSIST_LYRICS_FIELD =
+            Pattern.compile("\"lyrics\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"", Pattern.DOTALL);
+    private static final Pattern ASSIST_DURATION_FIELD =
+            Pattern.compile("\"(?:duration|duration_sec|durationSec)\"\\s*:\\s*\"?(\\d{1,4})\"?");
+
     private MusicAssistAllResponse parseMusicAssistAll(String content) {
-        String json = cleanAssistContent(content);
-        int start = json.indexOf('{');
-        int end = json.lastIndexOf('}');
-        if (start >= 0 && end > start) {
-            json = json.substring(start, end + 1);
-        }
-        MusicAssistAllResponse result = new MusicAssistAllResponse();
+        String json = extractFirstJsonObject(cleanAssistContent(content));
+        MusicAssistAllResponse result;
         try {
             JsonNode node = objectMapper.readTree(json);
+            result = new MusicAssistAllResponse();
             result.setName(assistJsonText(node, "name"));
             result.setDurationSec(assistJsonDuration(node));
             result.setDescription(assistJsonText(node, "description", "style_description", "prompt"));
             result.setLyrics(assistJsonText(node, "lyrics"));
         } catch (Exception e) {
-            log.warn("解析 AI 一键生成 JSON 失败: {}", safeLogValue(json, 200), e);
+            // JSON 损坏（缺逗号/混入多余字符等）：先宽松逐字段提取，尽量挽救有效内容；日志记录头尾便于定位损坏点
+            log.warn("解析 AI 一键生成 JSON 失败，尝试宽松提取: head={}, tail={}",
+                    safeLogValue(json, 200), safeLogValue(tailOf(json, 200), 201), e);
+            result = extractAssistAllFieldsLeniently(json);
+        }
+        if (result == null) {
             throw new BizException("AI 返回格式异常，请重试");
         }
         if (!assistHasText(result.getName()) && !assistHasText(result.getDescription())
@@ -2238,9 +2280,138 @@ public class RagService {
     }
 
     /**
+     * 从文本中提取第一个配平的 JSON 对象：自首个 '{' 起扫描，字符串感知的花括号配对
+     * （字符串内的括号与转义引号不计数），兼容模型在 JSON 后追加解释文字、输出多个对象
+     * 或文字中含 '}' 的情况。找不到配平收尾时退回首 '{' 至末 '}' 区间，交由解析环节报错。
+     */
+    static String extractFirstJsonObject(String text) {
+        if (text == null) return "";
+        int start = text.indexOf('{');
+        if (start < 0) return text;
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = start; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == '"') inString = false;
+                continue;
+            }
+            if (c == '"') inString = true;
+            else if (c == '{') depth++;
+            else if (c == '}') {
+                depth--;
+                if (depth == 0) return text.substring(start, i + 1);
+            }
+        }
+        int end = text.lastIndexOf('}');
+        return end > start ? text.substring(start, end + 1) : text.substring(start);
+    }
+
+    /**
+     * 宽松提取一键生成字段：JSON 整体语法损坏（如值后缺逗号、混入 stray 字符）时逐字段
+     * 独立匹配名称/时长/描述/歌词；一个有效字段都提不出时返回 null。
+     */
+    static MusicAssistAllResponse extractAssistAllFieldsLeniently(String json) {
+        if (json == null || json.isEmpty()) return null;
+        MusicAssistAllResponse result = new MusicAssistAllResponse();
+        result.setName(lenientJsonString(json, ASSIST_NAME_FIELD));
+        result.setDescription(lenientJsonString(json, ASSIST_DESC_FIELD));
+        result.setLyrics(lenientJsonString(json, ASSIST_LYRICS_FIELD));
+        Matcher duration = ASSIST_DURATION_FIELD.matcher(json);
+        if (duration.find()) {
+            int seconds = Integer.parseInt(duration.group(1));
+            result.setDurationSec(Math.min(Math.max(seconds, 1), 600));
+        }
+        if (!assistHasTextStatic(result.getName()) && !assistHasTextStatic(result.getDescription())
+                && !assistHasTextStatic(result.getLyrics())) {
+            return null;
+        }
+        return result;
+    }
+
+    /** 宽松提取 JSON 字符串字段并解码转义；未匹配到或非空白内容时返回 null */
+    private static String lenientJsonString(String json, Pattern field) {
+        Matcher m = field.matcher(json);
+        if (!m.find()) return null;
+        String value = unescapeJsonValue(m.group(1));
+        return assistHasTextStatic(value) ? value : null;
+    }
+
+    /** 解码 JSON 字符串转义（引号/反斜杠/斜杠/b/f/n/r/t 及 Unicode 转义 uXXXX）；无法识别的转义按原样保留。注意：注释中不能直接书写反斜杠 u 转义序列，编译器会在词法分析前处理 */
+    private static String unescapeJsonValue(String raw) {
+        if (raw.indexOf('\\') < 0) return raw;
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c != '\\' || i == raw.length() - 1) {
+                sb.append(c);
+                continue;
+            }
+            char next = raw.charAt(++i);
+            switch (next) {
+                case '"' -> sb.append('"');
+                case '\\' -> sb.append('\\');
+                case '/' -> sb.append('/');
+                case 'b' -> sb.append('\b');
+                case 'f' -> sb.append('\f');
+                case 'n' -> sb.append('\n');
+                case 'r' -> sb.append('\r');
+                case 't' -> sb.append('\t');
+                case 'u' -> {
+                    if (i + 4 < raw.length()) {
+                        try {
+                            sb.append((char) Integer.parseInt(raw.substring(i + 1, i + 5), 16));
+                            i += 4;
+                        } catch (NumberFormatException e) {
+                            sb.append('\\').append(next);
+                        }
+                    } else {
+                        sb.append('\\').append(next);
+                    }
+                }
+                default -> sb.append('\\').append(next);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static boolean assistHasTextStatic(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    /** 取文本末尾 N 个字符（前置省略号）：日志记录损坏 JSON 的尾部，便于定位 stray 字符出现的位置 */
+    private static String tailOf(String text, int max) {
+        if (text == null || text.length() <= max) return text;
+        return "…" + text.substring(text.length() - max);
+    }
+
+    /**
      * 从 JSON 节点取推荐时长（秒）：兼容常见别名与「180秒」类带单位文本（提取首个整数）；
      * 缺失或非法返回 null，合法值钳制到生成表单允许范围 [1, 600]。
      */
+    /**
+     * 从文本提取时长秒数（单位感知）：优先带单位的数字——「4分30秒」→270、「280秒」→280；
+     * 无单位时退回首个整数。避免误提无关的前置数字（如「歌词约560字，建议时长280秒」应取 280 而非 560）。
+     * 未找到有效数字返回 null。
+     */
+    static Integer extractDurationSeconds(String text) {
+        if (text == null || text.isEmpty()) return null;
+        Matcher minutes = Pattern.compile("(\\d{1,4})\\s*分(?:钟)?\\s*(\\d{1,2})?\\s*秒?").matcher(text);
+        if (minutes.find()) {
+            int total = Integer.parseInt(minutes.group(1)) * 60;
+            if (minutes.group(2) != null) total += Integer.parseInt(minutes.group(2));
+            return total > 0 ? total : null;
+        }
+        Matcher seconds = Pattern.compile("(\\d{1,4})\\s*秒").matcher(text);
+        if (seconds.find()) return Integer.parseInt(seconds.group(1));
+        Matcher bare = Pattern.compile("\\d{1,4}").matcher(text);
+        if (bare.find()) return Integer.parseInt(bare.group());
+        return null;
+    }
+
     private Integer assistJsonDuration(JsonNode node) {
         for (String field : new String[] { "duration", "duration_sec", "durationSec" }) {
             JsonNode value = node.get(field);
@@ -2249,8 +2420,8 @@ public class RagService {
             if (value.isNumber()) {
                 seconds = value.asInt();
             } else if (value.isTextual()) {
-                Matcher matcher = Pattern.compile("\\d{1,4}").matcher(value.asText());
-                if (matcher.find()) seconds = Integer.parseInt(matcher.group());
+                // 单位感知提取：避免文本型时长里的无关前置数字被误取（如「歌词560字建议280秒」）
+                seconds = extractDurationSeconds(value.asText());
             }
             if (seconds != null && seconds > 0) {
                 return Math.min(Math.max(seconds, 1), 600);

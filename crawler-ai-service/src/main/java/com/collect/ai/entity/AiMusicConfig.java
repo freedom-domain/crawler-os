@@ -6,7 +6,7 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 
-/** 音乐生成接口配置（ACE music 服务地址/模型名称/API Key）：数据库持久化单行，启动时加载应用，保存即生效。 */
+/** 音乐生成接口配置（AI 辅助 Token 预算）：数据库持久化单行，启动时加载应用，保存即生效。服务地址/模型名称/API Key 由协议档案管理（ai_music_protocol）。 */
 @Data
 @TableName("ai_music_config")
 public class AiMusicConfig {
@@ -15,12 +15,16 @@ public class AiMusicConfig {
     @TableId
     private String id;
 
-    /** 音乐生成服务基础地址 */
-    private String baseUrl;
-    /** 模型名称，如 ace_music */
-    private String model;
-    /** API Key（服务未鉴权时留空） */
-    private String apiKey;
+    /** AI 辅助 token 预算：AI 名称（含推理模型思考 token，NULL 按默认值） */
+    private Integer musicAssistNameTokens;
+    /** AI 辅助 token 预算：AI 描述 */
+    private Integer musicAssistDescriptionTokens;
+    /** AI 辅助 token 预算：AI 歌词 */
+    private Integer musicAssistLyricsTokens;
+    /** AI 辅助 token 预算：一键生成 */
+    private Integer musicAssistAllTokens;
+    /** AI 辅助 token 预算：AI 时长推荐 */
+    private Integer musicAssistDurationTokens;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 }
