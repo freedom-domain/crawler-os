@@ -1583,18 +1583,15 @@ const applyAssistAll = () => {
 }
 
 /**
- * 生成任务完成后交给播放器：仅在播放器显示时才加入播放列表（播放器内去重并提示），
- * 且当前没有播放时接续播放刚生成的歌曲（正在播放则不打断）；
- * 播放器未显示（无曲目且播放列表为空）时保持隐藏——不加入播放列表、不播放，
- * 曲目随时可从历史记录播放/加入列表。
+ * 生成任务完成后交给播放器：当前已有歌曲在播放时，把新生成的歌曲加入播放列表（不打断当前播放）；
+ * 当前没有播放时，直接播放新生成的歌曲（播放即会自动加入播放列表）。
  */
 const handleGeneratedTrack = (record: any) => {
-  // 播放器未显示时直接结束：加入曲目会让播放器变为可见，与「未显示则不显示」的要求冲突
-  if (!musicPlayerStore.visible) return
-  musicPlayerStore.addToPlaylist(record)
-  if (!musicPlayerStore.isPlaying) {
-    musicPlayerStore.play(record)
+  if (musicPlayerStore.isPlaying) {
+    musicPlayerStore.addToPlaylist(record)
+    return
   }
+  musicPlayerStore.play(record)
 }
 
 /** 加载启用的协议档案：生成表单下拉选项；默认选中默认模型（无默认时第一个），已选项被删除/停用时同样回退 */
