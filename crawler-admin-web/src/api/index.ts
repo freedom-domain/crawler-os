@@ -236,8 +236,9 @@ export const toggleMusicAutoGenTask = (id: number, enabled: boolean) =>
 export const runMusicAutoGenTaskNow = (id: number) =>
   request.post(`/ai/music/auto-gen-tasks/${id}/run`)
 export const deleteMusicAutoGenTask = (id: number) => request.delete(`/ai/music/auto-gen-tasks/${id}`)
-/** 运行记录：该任务每次运行（定时/立即）快照的全部参数与结果 */
-export const musicAutoGenTaskRuns = (id: number) => request.get(`/ai/music/auto-gen-tasks/${id}/runs`)
+/** 运行记录（分页，按运行时间倒序）：该任务每次运行（定时/立即）快照的全部参数与结果 */
+export const musicAutoGenTaskRuns = (id: number, params: { page: number; pageSize: number }) =>
+  request.get(`/ai/music/auto-gen-tasks/${id}/runs`, { params })
 
 /** 音乐生成模型（协议档案）：服务地址与默认 API Key 来自所选供应商，生成表单按此选择 */
 export const musicProtocols = () => request.get('/ai/music/protocols')

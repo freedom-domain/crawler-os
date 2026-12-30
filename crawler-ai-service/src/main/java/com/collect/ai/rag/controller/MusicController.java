@@ -249,11 +249,14 @@ public class MusicController {
         return R.ok(musicAutoGenTaskService.runNow(id, LoginUtils.getUserId()));
     }
 
-    @Operation(summary = "查询音乐自动生成任务运行记录")
+    @Operation(summary = "分页查询音乐自动生成任务运行记录")
     @GetMapping("/auto-gen-tasks/{id}/runs")
-    public R<List<MusicAutoGenTaskRunResponse>> listAutoGenTaskRuns(@PathVariable Long id) {
+    public R<IPage<MusicAutoGenTaskRunResponse>> listAutoGenTaskRuns(
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "1") long page,
+            @RequestParam(defaultValue = "15") long pageSize) {
         requireMusicPermission();
-        return R.ok(musicAutoGenTaskService.listRuns(id, LoginUtils.getUserId()));
+        return R.ok(musicAutoGenTaskService.pageRuns(id, LoginUtils.getUserId(), page, pageSize));
     }
 
     @Operation(summary = "删除音乐自动生成任务")

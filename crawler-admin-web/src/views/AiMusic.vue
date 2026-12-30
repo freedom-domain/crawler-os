@@ -132,57 +132,111 @@
       </template>
     </el-dialog>
 
-    <!-- 曲目详情弹窗：完整参数与风格描述/歌词（列表中不再展示风格描述列，此处查看）；
-         可拖拽（按住标题栏移动）；top 调小为 6vh，弹出时靠近顶部（默认 15vh 偏远） -->
-    <el-dialog v-model="detailDialogVisible" title="曲目详情" width="720px" draggable top="6vh">
+    <!-- 曲目详情抽屉：完整参数与风格描述/歌词（列表中不再展示风格描述列，此处查看）；
+         分区布局与运行详情抽屉一致，播放按钮置于顶部名称栏 -->
+    <el-drawer v-model="detailDialogVisible" title="曲目详情" direction="rtl" size="min(640px, 94vw)" append-to-body>
       <template v-if="detailRecord">
-        <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="名称" :span="2">
-            {{ detailRecord.name || `曲目 #${detailRecord.id}` }}
-          </el-descriptions-item>
-          <el-descriptions-item label="状态">
+        <!-- 顶部：名称 + 状态 + 播放 -->
+        <div class="track-detail-top">
+          <div class="track-detail-title">
+            <span class="track-detail-name">{{ detailRecord.name || `曲目 #${detailRecord.id}` }}</span>
             <el-tag v-if="detailRecord.status === 'QUEUED'" size="small" type="info">排队中</el-tag>
             <el-tag v-else-if="detailRecord.status === 'GENERATING'" size="small" type="warning">生成中</el-tag>
             <el-tag v-else size="small" type="success">已完成</el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="时间">{{ formatDateTime(detailRecord.createTime) }}</el-descriptions-item>
-          <el-descriptions-item label="模型">{{ detailRecord.modelName || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="风格">{{ detailRecord.style || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="时长">{{ detailRecord.durationSec }} 秒</el-descriptions-item>
-          <el-descriptions-item label="耗时">{{ detailRecord.elapsedMs ? formatElapsed(detailRecord.elapsedMs) : '—' }}</el-descriptions-item>
-          <el-descriptions-item label="大小">{{ isPendingStatus(detailRecord.status) ? '—' : formatSize(detailRecord.audioSize) }}</el-descriptions-item>
-          <el-descriptions-item label="音频格式">
-            {{ isPendingStatus(detailRecord.status) ? '—' : String(detailRecord.audioFormat || 'wav').toUpperCase() }}
-          </el-descriptions-item>
-          <el-descriptions-item label="采样率">{{ detailRecord.sampleRate ? `${detailRecord.sampleRate} Hz` : '—' }}</el-descriptions-item>
-          <el-descriptions-item label="声道">{{ detailRecord.channels ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="Seed">{{ detailRecord.seed }}</el-descriptions-item>
-          <el-descriptions-item label="推理步数">{{ detailRecord.steps }}</el-descriptions-item>
-          <el-descriptions-item label="采样器模式">{{ detailRecord.samplerMode || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="循环深度">{{ detailRecord.loopDepth }}</el-descriptions-item>
-          <el-descriptions-item label="语言">{{ formatLanguage(detailRecord.language) }}</el-descriptions-item>
-        </el-descriptions>
-        <div class="detail-section">
-          <div class="detail-section-title">风格描述</div>
-          <div class="detail-section-text">{{ detailRecord.prompt || '—' }}</div>
+          </div>
+          <el-button
+            v-if="!isPendingStatus(detailRecord.status)"
+            type="primary"
+            :icon="VideoPlay"
+            @click="playRecord(detailRecord)"
+          >
+            播放
+          </el-button>
         </div>
-        <div class="detail-section">
-          <div class="detail-section-title">歌词</div>
-          <div class="detail-section-text">{{ detailRecord.lyrics || '（纯音乐）' }}</div>
+
+        <!-- 曲目信息 -->
+        <div class="run-detail-section">
+          <div class="run-detail-section-title">曲目信息</div>
+          <div class="run-detail-grid">
+            <div class="run-detail-field">
+              <span class="run-detail-label">时间</span>
+              <span class="run-detail-value">{{ formatDateTime(detailRecord.createTime) }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">模型</span>
+              <span class="run-detail-value">{{ detailRecord.modelName || '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">风格</span>
+              <span class="run-detail-value">{{ detailRecord.style || '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">时长</span>
+              <span class="run-detail-value">{{ detailRecord.durationSec }} 秒</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">语言</span>
+              <span class="run-detail-value">{{ formatLanguage(detailRecord.language) }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 音频与生成参数 -->
+        <div class="run-detail-section">
+          <div class="run-detail-section-title">音频与生成参数</div>
+          <div class="run-detail-grid">
+            <div class="run-detail-field">
+              <span class="run-detail-label">耗时</span>
+              <span class="run-detail-value">{{ detailRecord.elapsedMs ? formatElapsed(detailRecord.elapsedMs) : '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">大小</span>
+              <span class="run-detail-value">{{ isPendingStatus(detailRecord.status) ? '—' : formatSize(detailRecord.audioSize) }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">音频格式</span>
+              <span class="run-detail-value">{{ isPendingStatus(detailRecord.status) ? '—' : String(detailRecord.audioFormat || 'wav').toUpperCase() }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">采样率</span>
+              <span class="run-detail-value">{{ detailRecord.sampleRate ? `${detailRecord.sampleRate} Hz` : '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">声道</span>
+              <span class="run-detail-value">{{ detailRecord.channels ?? '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">Seed</span>
+              <span class="run-detail-value">{{ detailRecord.seed }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">推理步数</span>
+              <span class="run-detail-value">{{ detailRecord.steps }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">采样器模式</span>
+              <span class="run-detail-value">{{ detailRecord.samplerMode || '—' }}</span>
+            </div>
+            <div class="run-detail-field">
+              <span class="run-detail-label">循环深度</span>
+              <span class="run-detail-value">{{ detailRecord.loopDepth }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 风格描述 -->
+        <div class="run-detail-section">
+          <div class="run-detail-section-title">风格描述</div>
+          <div class="run-detail-text-body">{{ detailRecord.prompt || '—' }}</div>
+        </div>
+
+        <!-- 歌词 -->
+        <div class="run-detail-section">
+          <div class="run-detail-section-title">歌词</div>
+          <pre class="run-detail-lyrics">{{ detailRecord.lyrics || '（纯音乐）' }}</pre>
         </div>
       </template>
-      <template #footer>
-        <el-button @click="detailDialogVisible = false">关闭</el-button>
-        <el-button
-          v-if="detailRecord && !isPendingStatus(detailRecord.status)"
-          type="primary"
-          :icon="VideoPlay"
-          @click="playRecord(detailRecord)"
-        >
-          播放
-        </el-button>
-      </template>
-    </el-dialog>
+    </el-drawer>
 
     <!-- draggable：Element Plus 原生弹窗拖拽——按住标题栏移动，拖动范围限制在视口内，窗口尺寸变化时自动校正位置 -->
     <el-dialog
@@ -257,13 +311,13 @@
               <div class="form-hint">AI 将围绕所选风格创作；也可不选风格，仅用描述指定</div>
             </el-form-item>
             <el-form-item label="乐器">
-              <div class="instrument-picker" @click="openInstrumentDialog">
+              <div class="instrument-picker" @click="openInstrumentDialog('assistAll')">
                 <el-tag
                   v-for="i in assistAllInstrument"
                   :key="i"
                   size="small"
                   closable
-                  @close="removeInstrument(i)"
+                  @close="removeInstrument(i, 'assistAll')"
                 >{{ i }}</el-tag>
                 <span v-if="!assistAllInstrument.length" class="instrument-picker-placeholder">
                   点击选择主导乐器（可多选），或留空由风格/描述决定
@@ -578,7 +632,7 @@
         <el-button type="primary" :icon="FolderAdd" @click="openAutoGenForm()">新建任务</el-button>
       </div>
       <el-table :data="autoGenTasks" v-loading="autoGenLoading" stripe border size="small">
-        <el-table-column label="名称" min-width="110" show-overflow-tooltip>
+        <el-table-column label="名称" min-width="190" show-overflow-tooltip>
           <template #default="{ row }">{{ row.name || '未命名任务' }}</template>
         </el-table-column>
         <el-table-column label="状态" width="70" align="center">
@@ -589,8 +643,8 @@
         <el-table-column label="间隔" width="86" align="center">
           <template #default="{ row }">每 {{ row.intervalMin }} 分</template>
         </el-table-column>
-        <el-table-column label="风格/主题" min-width="160" show-overflow-tooltip>
-          <template #default="{ row }">{{ [row.style, row.theme, row.mood].map(formatCreativeValue).filter(Boolean).join(' / ') || row.prompt || '—' }}</template>
+        <el-table-column label="主题/情绪/风格" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }">{{ formatCreativeTrio(row.theme, row.mood, row.style, row.prompt) }}</template>
         </el-table-column>
         <el-table-column label="上次触发" width="150">
           <template #default="{ row }">{{ row.lastRunTime ? formatDateTime(row.lastRunTime) : '—' }}</template>
@@ -619,11 +673,12 @@
       </el-table>
     </el-drawer>
 
-    <!-- 自动生成任务 新建/编辑 弹窗 -->
-    <el-dialog
+    <!-- 自动生成任务 新建/编辑 抽屉 -->
+    <el-drawer
       v-model="autoGenFormVisible"
       :title="autoGenEditingId == null ? '新建自动生成任务' : '编辑自动生成任务'"
-      width="min(560px, 94vw)"
+      direction="rtl"
+      size="min(560px, 94vw)"
       append-to-body
     >
       <el-form :model="autoGenForm" label-width="96px">
@@ -672,11 +727,18 @@
           </el-select>
         </el-form-item>
         <el-form-item label="乐器">
-          <el-select v-model="autoGenForm.instruments" multiple filterable clearable placeholder="选择主导乐器（可多选），或留空" style="width: 100%">
-            <el-option-group v-for="group in MUSIC_INSTRUMENT_GROUPS" :key="group.label" :label="group.label">
-              <el-option v-for="i in group.styles" :key="i" :label="i" :value="i" />
-            </el-option-group>
-          </el-select>
+          <div class="instrument-picker" @click="openInstrumentDialog('autoGen')">
+            <el-tag
+              v-for="i in autoGenForm.instruments"
+              :key="i"
+              size="small"
+              closable
+              @close="removeInstrument(i, 'autoGen')"
+            >{{ i }}</el-tag>
+            <span v-if="!autoGenForm.instruments.length" class="instrument-picker-placeholder">
+              点击选择主导乐器（可多选），或留空由风格/描述决定
+            </span>
+          </div>
         </el-form-item>
         <el-form-item label="风格描述">
           <el-input v-model="autoGenForm.prompt" type="textarea" :rows="3" placeholder="可选：补充情绪、意境、乐器、节奏等细节（主题/情绪/风格/乐器/描述至少填一项）" maxlength="2000" />
@@ -724,11 +786,11 @@
           <span class="auto-gen-unit">停用后不再自动触发</span>
         </el-form-item>
       </el-form>
-      <template #footer>
+      <div class="auto-gen-form-footer">
         <el-button @click="autoGenFormVisible = false">取消</el-button>
         <el-button type="primary" :loading="autoGenSaving" @click="saveAutoGenTask">保存</el-button>
-      </template>
-    </el-dialog>
+      </div>
+    </el-drawer>
 
     <!-- 自动生成任务 运行记录弹窗：每次运行（定时/立即）快照的全部参数与结果 -->
     <el-dialog
@@ -753,7 +815,7 @@
           </template>
         </el-table-column>
         <el-table-column label="主题/情绪/风格" min-width="170" show-overflow-tooltip>
-          <template #default="{ row }">{{ [row.theme, row.mood, row.style].filter(Boolean).join(' / ') || '—' }}</template>
+          <template #default="{ row }">{{ formatCreativeTrio(row.theme, row.mood, row.style) }}</template>
         </el-table-column>
         <el-table-column label="AI 创作名称" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ row.aiName || '—' }}</template>
@@ -764,6 +826,16 @@
           </template>
         </el-table-column>
       </el-table>
+      <el-pagination
+        v-if="runRecordsTotal"
+        class="pagination"
+        v-model:current-page="runRecordsPage"
+        v-model:page-size="runRecordsPageSize"
+        :total="runRecordsTotal"
+        :page-sizes="[10, 15, 20, 50]"
+        layout="total, sizes, prev, pager, next, jumper"
+        @change="loadRunRecords"
+      />
     </el-dialog>
 
     <!-- 运行记录 详情抽屉：单次运行的全部参数快照 -->
@@ -832,11 +904,11 @@
           <div class="run-detail-grid">
             <div class="run-detail-field">
               <span class="run-detail-label">AI 模型</span>
-              <span class="run-detail-value">{{ runDetail.chatModelId != null ? `ID ${runDetail.chatModelId}` : '系统默认' }}</span>
+              <span class="run-detail-value">{{ chatModelLabel(runDetail.chatModelId) }}</span>
             </div>
             <div class="run-detail-field">
               <span class="run-detail-label">接口协议</span>
-              <span class="run-detail-value">{{ runDetail.protocolId != null ? `ID ${runDetail.protocolId}` : '默认协议' }}</span>
+              <span class="run-detail-value">{{ protocolLabel(runDetail.protocolId) }}</span>
             </div>
             <div class="run-detail-field">
               <span class="run-detail-label">任务时长</span>
@@ -880,7 +952,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import { Close, CopyDocument, Delete, Download, Document, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search, Setting, Timer, VideoPlay } from '@element-plus/icons-vue'
 import {
   createMusicAutoGenTask,
@@ -1027,11 +1099,15 @@ const musicConfigDrawerVisible = ref(false)
 const list = ref<any[]>([])
 const loading = ref(false)
 const page = ref(1)
-const size = ref(15)
+const size = ref(10)
 const total = ref(0)
 const keyword = ref('')
 /** 风格精确筛选（下拉选择，选项与生成表单风格枚举一致；与关键字模糊搜索 AND 组合） */
 const styleFilter = ref('')
+/** 已知最大生成记录 ID：新增轮询据此发现新增歌曲（如后端自动生成任务产出）；只增不减 */
+const lastSeenMaxId = ref(0)
+/** 新增轮询基线是否已建立：首次成功拉取最新记录时只建基线不提示，避免初始列表加载失败时把存量记录全当新增 */
+const recordsBaselineSet = ref(false)
 
 const chatModels = ref<any[]>([])
 const selectedChatModelId = ref<string>('')
@@ -1165,7 +1241,7 @@ const openLyricsPreview = (record: any) => {
 const detailDialogVisible = ref(false)
 const detailRecord = ref<any>(null)
 
-/** 打开曲目详情弹窗：详情数据随历史列表接口返回，无需额外请求。 */
+/** 打开曲目详情抽屉：详情数据随历史列表接口返回，无需额外请求。 */
 const openDetail = (record: any) => {
   detailRecord.value = record
   detailDialogVisible.value = true
@@ -1289,9 +1365,12 @@ const assistAllInstrument = ref<string[]>([])
 /** 乐器选择弹窗：暂存编辑（打开时复制当前选择），「确定」应用、「取消」丢弃 */
 const instrumentDialogVisible = ref(false)
 const instrumentDraft = ref<string[]>([])
+/** 乐器弹窗当前编辑的表单：'assistAll'=AI 一键生成，'autoGen'=自动生成任务表单 */
+const instrumentTarget = ref<'assistAll' | 'autoGen'>('assistAll')
 
-const openInstrumentDialog = () => {
-  instrumentDraft.value = [...assistAllInstrument.value]
+const openInstrumentDialog = (target: 'assistAll' | 'autoGen' = 'assistAll') => {
+  instrumentTarget.value = target
+  instrumentDraft.value = [...(target === 'autoGen' ? autoGenForm.value.instruments : assistAllInstrument.value)]
   instrumentDialogVisible.value = true
 }
 
@@ -1302,13 +1381,16 @@ const toggleInstrumentDraft = (name: string) => {
 }
 
 const confirmInstrumentSelection = () => {
-  assistAllInstrument.value = [...instrumentDraft.value]
+  if (instrumentTarget.value === 'autoGen') autoGenForm.value.instruments = [...instrumentDraft.value]
+  else assistAllInstrument.value = [...instrumentDraft.value]
   instrumentDialogVisible.value = false
 }
 
-const removeInstrument = (name: string) => {
-  const idx = assistAllInstrument.value.indexOf(name)
-  if (idx >= 0) assistAllInstrument.value.splice(idx, 1)
+/** 从 chip 列表移除一件乐器：目标由调用方显式传入（chip 关闭不经过弹窗，不能依赖 instrumentTarget） */
+const removeInstrument = (name: string, target: 'assistAll' | 'autoGen' = 'assistAll') => {
+  const list = target === 'autoGen' ? autoGenForm.value.instruments : assistAllInstrument.value
+  const idx = list.indexOf(name)
+  if (idx >= 0) list.splice(idx, 1)
 }
 const assistAllStyle = ref('')
 const assistAllPrompt = ref('')
@@ -1517,10 +1599,62 @@ const trackRecord = (record: any) => {
   const id = String(record.id)
   if (pendingRecordIds.has(id)) return
   pendingRecordIds.add(id)
+  // 用户提交/新跟踪的记录纳入已知最大 ID，避免新增轮询把己方记录重复提示为「新增」
+  const numId = Number(record.id)
+  if (numId > lastSeenMaxId.value) lastSeenMaxId.value = numId
   if (!pollingTimer) {
     pollingTimer = setInterval(() => {
       void pollPendingRecords()
     }, 5000)
+  }
+}
+
+let newRecordTimer: ReturnType<typeof setInterval> | null = null
+
+const stopNewRecordPolling = () => {
+  if (newRecordTimer) {
+    clearInterval(newRecordTimer)
+    newRecordTimer = null
+  }
+}
+
+/**
+ * 定时轮询新增：查询无筛选的最新记录（ID 倒序），发现大于已知最大 ID 的记录即后端自动生成任务等新增的歌曲——
+ * 提示并刷新列表，其中仍排队/生成中的加入轮询跟踪直至完成。首次成功拉取只建立基线不提示
+ * （避免初始列表加载失败、基线缺失时把存量记录误报为新增）。
+ */
+const checkNewRecords = async () => {
+  try {
+    const res: any = await musicHistoryPage({ page: 1, pageSize: size.value })
+    const records: any[] = res?.data?.records || []
+    if (!records.length) {
+      if (!recordsBaselineSet.value) {
+        lastSeenMaxId.value = 0
+        recordsBaselineSet.value = true
+      }
+      return
+    }
+    const latestMax = Math.max(...records.map((r) => Number(r.id) || 0))
+    if (!recordsBaselineSet.value) {
+      lastSeenMaxId.value = Math.max(lastSeenMaxId.value, latestMax)
+      recordsBaselineSet.value = true
+      return
+    }
+    const prevMax = lastSeenMaxId.value
+    const newRecords = records.filter((r) => Number(r.id) > prevMax)
+    lastSeenMaxId.value = Math.max(prevMax, latestMax)
+    if (!newRecords.length) return
+    ElNotification({
+      title: '音乐列表有新增歌曲',
+      message: `发现 ${newRecords.length} 首新歌曲`,
+      type: 'success',
+      duration: 5000
+    })
+    // 仍排队/生成中的新增记录加入轮询跟踪，完成后提示并交给播放器
+    newRecords.filter((r) => isPendingStatus(r.status)).forEach((r) => trackRecord(r))
+    void loadData()
+  } catch {
+    // 网络抖动等临时错误静默忽略，下次轮询重试
   }
 }
 
@@ -1675,6 +1809,11 @@ const formatLanguage = (lang?: string | null) => {
 const CREATIVE_RANDOM = '__random__'
 /** 创作选项展示：哨兵值显示为「随机」 */
 const formatCreativeValue = (v?: string | null) => (!v ? '' : v === CREATIVE_RANDOM ? '随机' : v)
+/** 主题/情绪/风格三维展示：与表头逐位对应，空值显示「—」；全空时回退 fallback（如任务风格描述），仍空则「—」 */
+const formatCreativeTrio = (theme?: string | null, mood?: string | null, style?: string | null, fallback?: string | null) => {
+  if (!theme && !mood && !style) return fallback || '—'
+  return [theme, mood, style].map((v) => formatCreativeValue(v) || '—').join(' / ')
+}
 /** 自动生成任务抽屉显隐、任务列表与加载态 */
 const autoGenDrawerVisible = ref(false)
 const autoGenTasks = ref<any[]>([])
@@ -1828,23 +1967,40 @@ const removeAutoGenTask = async (task: any) => {
   }
 }
 
-/** 运行记录弹窗：展示某任务每次运行（定时/立即）的全部参数快照与结果 */
+/** 运行记录弹窗：展示某任务每次运行（定时/立即）的全部参数快照与结果（分页） */
 const runRecordsVisible = ref(false)
 const runRecords = ref<any[]>([])
 const runRecordsLoading = ref(false)
+const runRecordsTaskId = ref<number | null>(null)
+const runRecordsPage = ref(1)
+const runRecordsPageSize = ref(15)
+const runRecordsTotal = ref(0)
 
-const openRunRecords = async (task: any) => {
-  runRecordsVisible.value = true
+const loadRunRecords = async () => {
+  if (runRecordsTaskId.value == null) return
   runRecordsLoading.value = true
-  runRecords.value = []
   try {
-    const res: any = await musicAutoGenTaskRuns(task.id)
-    runRecords.value = Array.isArray(res?.data) ? res.data : []
+    const res: any = await musicAutoGenTaskRuns(runRecordsTaskId.value, {
+      page: runRecordsPage.value,
+      pageSize: runRecordsPageSize.value
+    })
+    const result = res?.data
+    runRecords.value = result?.records || []
+    runRecordsTotal.value = Number(result?.total || 0)
   } catch {
     // 请求拦截器已提示错误
   } finally {
     runRecordsLoading.value = false
   }
+}
+
+const openRunRecords = (task: any) => {
+  runRecordsTaskId.value = task.id
+  runRecordsPage.value = 1
+  runRecords.value = []
+  runRecordsTotal.value = 0
+  runRecordsVisible.value = true
+  void loadRunRecords()
 }
 
 /** 运行详情抽屉：单次运行的全部参数快照 */
@@ -1854,6 +2010,20 @@ const runDetail = ref<any>({})
 const openRunDetail = (row: any) => {
   runDetail.value = row || {}
   runDetailVisible.value = true
+}
+
+/** 运行详情展示：聊天模型 ID → 名称（模型列表查不到时回退显示 ID） */
+const chatModelLabel = (id?: number | null) => {
+  if (id == null) return '系统默认'
+  const m = chatModels.value.find((x: any) => Number(x.id) === Number(id))
+  return m?.name || `ID ${id}`
+}
+
+/** 运行详情展示：协议 ID → 名称（协议列表查不到时回退显示 ID） */
+const protocolLabel = (id?: number | null) => {
+  if (id == null) return '默认协议'
+  const p = protocolOptions.value.find((x) => Number(x.id) === Number(id))
+  return p?.name || `ID ${id}`
 }
 
 /** 任务操作下拉菜单命令分发（运行记录/编辑/删除） */
@@ -1875,10 +2045,16 @@ onMounted(async () => {
       trackRecord(row)
     }
   })
+  // 新增轮询：先立即建立基线（不提示），之后每 30 秒检查后端自动生成任务等的新增歌曲
+  void checkNewRecords()
+  newRecordTimer = setInterval(() => {
+    void checkNewRecords()
+  }, 30000)
 })
 
 onUnmounted(() => {
   stopPolling()
+  stopNewRecordPolling()
 })
 </script>
 
@@ -1947,30 +2123,10 @@ onUnmounted(() => {
   word-break: break-all;
 }
 
-/* 曲目详情弹窗：风格描述/歌词区块（内容过长时区块内滚动） */
-.detail-section {
-  margin-top: 14px;
-}
-
-.detail-section-title {
-  margin-bottom: 6px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.detail-section-text {
-  max-height: 200px;
-  overflow-y: auto;
-  padding: 10px 12px;
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-regular);
-  font-size: 13px;
-  line-height: 1.8;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
+/* 曲目详情抽屉：顶部名称/状态/播放条（其余分节样式复用 run-detail-*） */
+.track-detail-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.track-detail-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.track-detail-name { font-size: 16px; font-weight: 600; color: var(--ink-900); word-break: break-word; }
 
 /* textarea 字数统计移到输入框下方（Element Plus is-outside 样式），
    避免默认定位在右下角、带不透明背景挡住文字 */
@@ -2198,6 +2354,7 @@ onUnmounted(() => {
 .auto-gen-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .auto-gen-hint { color: var(--ink-500); font-size: 12px; }
 .auto-gen-unit { margin-left: 8px; color: var(--ink-500); font-size: 12px; }
+.auto-gen-form-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--el-border-color); }
 .run-records-hint { color: var(--ink-500); font-size: 12px; margin-bottom: 12px; }
 .run-detail-meta { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 16px; padding: 14px 16px; background: var(--el-fill-color-light); border-radius: 8px; }
 .run-detail-meta-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; }

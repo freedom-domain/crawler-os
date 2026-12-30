@@ -1,6 +1,8 @@
 package com.collect.ai.rag.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.collect.ai.entity.AiMusicAutoGenTask;
 import com.collect.ai.entity.AiMusicAutoGenTaskRun;
 import com.collect.ai.mapper.AiMusicAutoGenTaskMapper;
@@ -164,13 +166,15 @@ public class MusicAutoGenTaskService {
         }
     }
 
-    /** 列出某任务的运行记录（校验任务归属；按运行时间倒序） */
-    public List<MusicAutoGenTaskRunResponse> listRuns(Long taskId, Long userId) {
+    /** 分页列出某任务的运行记录（校验任务归属；按运行时间倒序） */
+    public IPage<MusicAutoGenTaskRunResponse> pageRuns(Long taskId, Long userId, long page, long pageSize) {
         requireTask(taskId, userId);
-        return runMapper.selectList(new LambdaQueryWrapper<AiMusicAutoGenTaskRun>()
-                        .eq(AiMusicAutoGenTaskRun::getTaskId, taskId)
-                        .orderByDesc(AiMusicAutoGenTaskRun::getId))
-                .stream().map(this::toRunResponse).toList();
+        return runMapper.selectPage(
+                        new Page<>(Math.max(1, page), Math.min(100, Math.max(1, pageSize))),
+                        new LambdaQueryWrapper<AiMusicAutoGenTaskRun>()
+                                .eq(AiMusicAutoGenTaskRun::getTaskId, taskId)
+                                .orderByDesc(AiMusicAutoGenTaskRun::getId))
+                .convert(this::toRunResponse);
     }
 
     /**
