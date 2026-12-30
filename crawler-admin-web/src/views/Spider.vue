@@ -230,18 +230,18 @@
       <el-table-column prop="updateTime" label="更新时间" min-width="180" resizable>
         <template #default="{ row }">{{ formatDateTime(row.updateTime) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="80" fixed="right" align="center" resizable>
+      <el-table-column label="操作" width="125" fixed="right" align="center" resizable>
         <template #default="{ row }">
+          <el-button link type="primary" size="small" :icon="VideoPlay" title="立即执行" :loading="row._running" :disabled="row._running" @click="handleRun(row)" />
+          <el-button link type="primary" size="small" :icon="EditPen" title="编辑爬虫" @click="showEdit(row)" />
           <el-dropdown trigger="click" popper-class="spider-operation-menu" @command="(command: string) => handleCommand(command, row)">
             <el-button link size="small" class="action-more-btn"><el-icon><MoreFilled /></el-icon></el-button>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item disabled class="spider-action-heading spider-action-heading--task">任务操作</el-dropdown-item>
-                <el-dropdown-item command="run" :icon="VideoPlay" :loading="row._running" :disabled="row._running" class="spider-action--task">立即执行</el-dropdown-item>
-                <el-dropdown-item command="tasks" :icon="List" divided class="spider-action--task">查看任务</el-dropdown-item>
+                <el-dropdown-item command="tasks" :icon="List" class="spider-action--task">查看任务</el-dropdown-item>
                 <el-dropdown-item disabled divided class="spider-action-heading spider-action-heading--resource">资源与配置</el-dropdown-item>
                 <el-dropdown-item command="files" :icon="FolderOpened" class="spider-action--resource">查看文件</el-dropdown-item>
-                <el-dropdown-item command="edit" :icon="EditPen" class="spider-action--resource">编辑爬虫</el-dropdown-item>
                 <el-dropdown-item disabled divided class="spider-action-heading">危险操作</el-dropdown-item>
                 <el-dropdown-item command="clear-es" :icon="Delete" class="is-danger">清除 ES 文档</el-dropdown-item>
                 <el-dropdown-item command="clear-content" :icon="Delete" class="is-danger">清空全部内容</el-dropdown-item>

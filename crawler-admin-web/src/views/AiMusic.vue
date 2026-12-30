@@ -87,11 +87,11 @@
           <el-table-column prop="audioSize" label="大小" width="110" align="center" resizable>
             <template #default="{ row }">{{ isPendingStatus(row.status) ? '—' : formatSize(row.audioSize) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="220" fixed="right" align="center" resizable>
+          <el-table-column label="操作" width="150" fixed="right" align="center" resizable>
             <template #default="{ row }">
-              <el-button link type="primary" :disabled="isPendingStatus(row.status)" @click="playRecord(row)">播放</el-button>
-              <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-              <el-button link type="primary" @click="regenerate(row)">再次生成</el-button>
+              <el-button link type="primary" size="small" :icon="VideoPlay" title="播放" :disabled="isPendingStatus(row.status)" @click="playRecord(row)" />
+              <el-button link type="primary" size="small" :icon="Document" title="详情" @click="openDetail(row)" />
+              <el-button link type="primary" size="small" :icon="Refresh" title="再次生成" @click="regenerate(row)" />
               <el-dropdown trigger="click" popper-class="music-row-operation-menu"
                 @command="(command: string) => handleRowCommand(command, row)">
                 <el-button link class="action-more-btn" title="更多操作"><el-icon><MoreFilled /></el-icon></el-button>
@@ -708,16 +708,16 @@
             {{ !row.enabled ? '已停用' : (row.nextRunTime ? formatDateTime(row.nextRunTime) : '到期即触发') }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="110" align="center" fixed="right">
+        <el-table-column label="操作" width="125" align="center" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" :loading="runningTaskId === row.id" @click="runAutoGenTaskNow(row)">立即运行</el-button>
+            <el-button link type="primary" size="small" :icon="VideoPlay" title="立即运行" :loading="runningTaskId === row.id" @click="runAutoGenTaskNow(row)" />
+            <el-button link type="primary" size="small" :icon="EditPen" title="编辑任务" @click="openAutoGenForm(row)" />
             <el-dropdown trigger="click" popper-class="music-row-operation-menu"
               @command="(command: string) => handleAutoGenTaskCommand(command, row)">
               <el-button link class="action-more-btn" title="更多操作"><el-icon><MoreFilled /></el-icon></el-button>
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="runs" :icon="Document">运行记录</el-dropdown-item>
-                  <el-dropdown-item command="edit" :icon="EditPen">编辑</el-dropdown-item>
                   <el-dropdown-item command="delete" :icon="Delete" divided class="is-danger">删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -2132,12 +2132,10 @@ const protocolLabel = (id?: number | null) => {
   return p?.name || `ID ${id}`
 }
 
-/** 任务操作下拉菜单命令分发（运行记录/编辑/删除） */
+/** 任务操作下拉菜单命令分发（运行记录/删除；编辑已提升为行内按钮） */
 const handleAutoGenTaskCommand = (command: string, task: any) => {
   if (command === 'runs') {
     openRunRecords(task)
-  } else if (command === 'edit') {
-    openAutoGenForm(task)
   } else if (command === 'delete') {
     removeAutoGenTask(task)
   }
