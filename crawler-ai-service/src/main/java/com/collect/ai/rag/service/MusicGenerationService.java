@@ -120,6 +120,7 @@ public class MusicGenerationService {
 
     private final AiMusicGenerationMapper generationMapper;
     private final MinioClient minioClient;
+    private final LyricsAlignService lyricsAlignService;
     private final MusicProtocolService musicProtocolService;
     private final MusicProperties musicProperties;
     private final ObjectMapper objectMapper;
@@ -296,6 +297,9 @@ public class MusicGenerationService {
                 log.warn("生成记录 {} 在生成期间被删除，丢弃生成结果", record.getId());
                 removeObjectQuietly(musicBucket, audioObjectName);
                 removeObjectQuietly(musicBucket, lyricsObjectName);
+            } else {
+                // 生成完成：自动提交一次歌词对齐（异步；无歌词/服务未配置等条件不满足时静默跳过）
+                lyricsAlignService.autoAlignAfterGeneration(record.getId());
             }
         } catch (Exception e) {
             // 生成或上传失败：清理已上传对象并删除记录，前端轮询发现记录不存在即提示用户

@@ -113,13 +113,47 @@ public class LyricsAlignService {
         if (!StringUtils.hasText(properties.getBaseUrl())) {
             throw new BizException("whisperX 歌词对齐服务未配置，请在「音乐生成 → 接口配置」填写服务地址");
         }
+        markAligningAndSubmit(record);
+        log.info("whisperX 歌词对齐任务已提交: id={}", record.getId());
+    }
+
+    /**
+     * 生成完成后自动对齐：生成任务把记录置为 COMPLETED 后调用。
+     * 条件不满足（无歌词/无音频/whisperX 未配置/已在对齐）时静默跳过仅记日志；
+     * 提交异常一律吞掉，不影响生成结果。
+     */
+    public void autoAlignAfterGeneration(Long recordId) {
+        try {
+            AiMusicGeneration record = generationMapper.selectById(recordId);
+            if (record == null) {
+                return;
+            }
+            if (!StringUtils.hasText(record.getLyrics()) || !StringUtils.hasText(record.getAudioObject())) {
+                log.info("生成后自动歌词对齐跳过（无歌词或无音频）: id={}", recordId);
+                return;
+            }
+            if (!StringUtils.hasText(properties.getBaseUrl())) {
+                log.info("生成后自动歌词对齐跳过（whisperX 未配置）: id={}", recordId);
+                return;
+            }
+            if (ALIGN_STATUS_ALIGNING.equals(record.getAlignStatus())) {
+                return;
+            }
+            markAligningAndSubmit(record);
+            log.info("生成后自动歌词对齐已提交: id={}", recordId);
+        } catch (Exception e) {
+            log.warn("生成后自动歌词对齐提交失败: id={}, 原因={}", recordId, e.getMessage());
+        }
+    }
+
+    /** 标记 ALIGNING 并提交后台任务（用户提交与生成后自动对齐共用） */
+    private void markAligningAndSubmit(AiMusicGeneration record) {
         record.setAlignStatus(ALIGN_STATUS_ALIGNING);
         record.setAlignError("");
         record.setUpdateTime(LocalDateTime.now());
         generationMapper.updateById(record);
         Long recordId = record.getId();
         alignExecutor.submit(() -> performAlign(recordId));
-        log.info("whisperX 歌词对齐任务已提交: id={}", recordId);
     }
 
     /**
