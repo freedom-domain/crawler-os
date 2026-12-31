@@ -376,7 +376,9 @@
             <el-descriptions :column="1" direction="vertical" border size="small">
               <el-descriptions-item label="名称">{{ assistAllResult.name || '—' }}</el-descriptions-item>
               <el-descriptions-item label="时长">{{ assistAllResult.durationSec ? `${assistAllResult.durationSec} 秒` : '—' }}</el-descriptions-item>
-              <el-descriptions-item label="风格描述">{{ assistAllResult.description || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="风格描述">
+                <pre class="assist-all-description">{{ assistAllResult.description || '—' }}</pre>
+              </el-descriptions-item>
               <el-descriptions-item :label="`歌词（${lyricsCharCount} 字）`">
                 <pre class="assist-all-lyrics">{{ assistAllResult.lyrics || '（纯音乐）' }}</pre>
               </el-descriptions-item>
@@ -2421,6 +2423,15 @@ onUnmounted(() => {
   margin: 0;
   max-height: 260px;
   overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.assist-all-description {
+  margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
   font-family: inherit;
