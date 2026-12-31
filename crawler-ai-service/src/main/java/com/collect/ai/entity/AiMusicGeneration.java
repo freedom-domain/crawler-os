@@ -28,6 +28,10 @@ public class AiMusicGeneration {
     private String lyrics;
     /** whisperX 对齐的歌词时间轴 JSON（行级/词级时间戳）；NULL 表示未对齐，歌词被编辑后清空 */
     private String lyricsTimeline;
+    /** 歌词对齐状态：空=未对齐，ALIGNING=对齐中，ALIGNED=已对齐，FAILED=失败（异步对齐状态机） */
+    private String alignStatus;
+    /** 歌词对齐失败原因（alignStatus=FAILED 时有值） */
+    private String alignError;
     private Integer durationSec;
     private Integer seed;
     private Integer numInferenceSteps;

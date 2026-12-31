@@ -110,8 +110,9 @@
                   <el-dropdown-menu>
                     <el-dropdown-item command="download" :icon="Download" :disabled="isPendingStatus(row.status)">下载音频</el-dropdown-item>
                     <el-dropdown-item v-if="row.lyrics" command="lyrics" :icon="Document">歌词</el-dropdown-item>
-                    <el-dropdown-item v-if="row.lyrics && !isPendingStatus(row.status)" command="align" :icon="MagicStick">
-                      {{ row.lyricsAligned ? '重新对齐歌词' : '歌词对齐' }}
+                    <el-dropdown-item v-if="row.lyrics && !isPendingStatus(row.status)" command="align" :icon="MagicStick"
+                      :disabled="row.alignStatus === 'ALIGNING'">
+                      {{ row.alignStatus === 'ALIGNING' ? '歌词对齐中…' : row.lyricsAligned ? '重新对齐歌词' : '歌词对齐' }}
                     </el-dropdown-item>
                     <el-dropdown-item command="add-playlist" :icon="FolderAdd" :disabled="isPendingStatus(row.status)">加入播放列表</el-dropdown-item>
                     <el-dropdown-item command="edit" :icon="Edit" :disabled="isPendingStatus(row.status)">编辑</el-dropdown-item>
@@ -1353,6 +1354,8 @@ const loadData = async () => {
     const result = res.data
     list.value = result?.records || []
     total.value = Number(result?.total || 0)
+    // 列表中对齐中的曲目恢复轮询（后台任务持续，翻页/刷新后继续跟踪）
+    resumeAlignPolling()
   } catch {
     // 请求拦截器已提示错误
   } finally {
@@ -2025,19 +2028,76 @@ const handleBatchDelete = async () => {
 }
 
 /** 历史行「更多」下拉菜单命令分发。 */
-/* whisperX 歌词对齐：转写音频并与歌词匹配，生成行级时间轴（CPU 转写可能耗时数分钟）；
- * 完成后同步行状态并通知播放器刷新缓存（正在播放该曲目时立即使用新时间轴） */
+/* whisperX 歌词对齐（异步任务）：确认弹窗后提交（接口即返回，alignStatus=ALIGNING），
+ * 轮询详情接口跟踪至终态（ALIGNED 成功提示并刷新播放器缓存 / FAILED 提示原因）。
+ * 多曲目可并行对齐、各自轮询；页面卸载时清理定时器（后台任务不受影响，刷新/翻页后恢复轮询） */
 const aligningId = ref<string | null>(null)
+const alignPollTimers = new Map<string, number>()
+const ALIGN_POLL_INTERVAL_MS = 3000
+
+const stopAlignPolling = (id: string) => {
+  const timer = alignPollTimers.get(id)
+  if (timer !== undefined) {
+    window.clearInterval(timer)
+    alignPollTimers.delete(id)
+  }
+}
+
+/** 轮询单曲目对齐状态：同步列表行与歌词弹窗状态；终态时停止轮询并提示 */
+const pollAlignStatus = (id: string) => {
+  if (alignPollTimers.has(id)) return
+  let failures = 0
+  const timer = window.setInterval(async () => {
+    let data: any
+    try {
+      const res: any = await musicHistoryDetail(id)
+      data = res?.data
+    } catch {
+      // 网络抖动或记录已删除：连续 3 次失败后停止，避免无效轮询
+      failures += 1
+      if (failures >= 3) stopAlignPolling(id)
+      return
+    }
+    failures = 0
+    if (!data) return
+    const patch = {
+      alignStatus: data.alignStatus || '',
+      lyricsAligned: data.lyricsAligned,
+      lyricsTimeline: data.lyricsTimeline
+    }
+    const row = list.value.find(item => String(item.id) === id)
+    if (row) Object.assign(row, patch)
+    if (lyricsRecord.value && String(lyricsRecord.value.id) === id) Object.assign(lyricsRecord.value, patch)
+    if (data.alignStatus === 'ALIGNED') {
+      stopAlignPolling(id)
+      musicPlayerStore.invalidateLyrics(id)
+      ElMessage.success('歌词时间轴对齐完成')
+    } else if (data.alignStatus === 'FAILED') {
+      stopAlignPolling(id)
+      ElMessage.error(`歌词对齐失败：${data.alignError || '未知原因'}`)
+    }
+  }, ALIGN_POLL_INTERVAL_MS)
+  alignPollTimers.set(id, timer)
+}
+
+/** 列表中对齐中的曲目恢复轮询（翻页/刷新/挂载后继续跟踪，后台任务不受页面切换影响） */
+const resumeAlignPolling = () => {
+  for (const item of list.value) {
+    if (item.alignStatus === 'ALIGNING') {
+      pollAlignStatus(String(item.id))
+    }
+  }
+}
 
 const alignRecordLyrics = async (record: any) => {
   const id = String(record.id)
-  if (aligningId.value) return
+  if (aligningId.value || record.alignStatus === 'ALIGNING') return
   const name = record.name || `曲目 #${record.id}`
   try {
     await ElMessageBox.confirm(
       record.lyricsAligned
-        ? `“${name}”已对齐过，重新对齐将覆盖现有时间轴。将转写音频并匹配歌词，可能需要几分钟，确认开始？`
-        : `将对“${name}”转写音频并匹配歌词生成时间轴，可能需要几分钟，确认开始？`,
+        ? `“${name}”已对齐过，重新对齐将覆盖现有时间轴。将转写音频并匹配歌词（后台任务，可能需要几分钟），确认开始？`
+        : `将对“${name}”转写音频并匹配歌词生成时间轴（后台任务，可能需要几分钟），确认开始？`,
       '歌词对齐',
       { type: 'info' }
     )
@@ -2045,20 +2105,20 @@ const alignRecordLyrics = async (record: any) => {
     return
   }
   aligningId.value = id
-  ElMessage.info('正在对齐歌词，转写可能需要几分钟…')
   try {
     const response: any = await alignMusicLyrics(id)
-    const updated = response?.data
-    if (updated && typeof updated === 'object') {
+    const data = response?.data
+    if (data && typeof data === 'object') {
       Object.assign(record, {
-        lyricsAligned: true,
-        lyricsTimeline: typeof updated.lyricsTimeline === 'string' ? updated.lyricsTimeline : record.lyricsTimeline
+        alignStatus: data.alignStatus || 'ALIGNING',
+        lyricsAligned: data.lyricsAligned,
+        lyricsTimeline: data.lyricsTimeline
       })
     } else {
-      record.lyricsAligned = true
+      record.alignStatus = 'ALIGNING'
     }
-    musicPlayerStore.invalidateLyrics(id)
-    ElMessage.success('歌词时间轴对齐完成')
+    pollAlignStatus(id)
+    ElMessage.info('歌词对齐任务已提交，完成后自动提示')
   } catch {
     // 请求拦截器已提示错误
   } finally {
@@ -2497,6 +2557,9 @@ onMounted(async () => {
 onUnmounted(() => {
   stopPolling()
   stopNewRecordPolling()
+  // 清理歌词对齐轮询定时器（后台对齐任务不受影响，重新进入页面后恢复轮询）
+  alignPollTimers.forEach(timer => window.clearInterval(timer))
+  alignPollTimers.clear()
 })
 </script>
 

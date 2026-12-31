@@ -523,6 +523,9 @@ public class MusicGenerationService {
         if (STATUS_QUEUED.equals(record.getStatus()) || STATUS_GENERATING.equals(record.getStatus())) {
             throw new BizException("生成中的记录暂不支持编辑，请等待生成完成");
         }
+        if (LyricsAlignService.ALIGN_STATUS_ALIGNING.equals(record.getAlignStatus())) {
+            throw new BizException("歌词对齐进行中，暂不支持编辑，请等待对齐完成");
+        }
         if (request == null) {
             throw new BizException("请提供编辑内容");
         }
@@ -565,12 +568,17 @@ public class MusicGenerationService {
         record.setLyrics(lyrics);
         record.setUpdateTime(LocalDateTime.now());
         generationMapper.updateById(record);
-        // 歌词已变更：旧的对齐时间轴不再匹配，显式清空（updateById 忽略 null 字段，需单独置 NULL）
-        if (lyricsChanged && StringUtils.hasText(record.getLyricsTimeline())) {
+        // 歌词已变更：旧的对齐时间轴与对齐状态不再匹配，显式清空重置（updateById 忽略 null 字段，需单独置值）
+        if (lyricsChanged && (StringUtils.hasText(record.getLyricsTimeline())
+                || StringUtils.hasText(record.getAlignStatus()))) {
             record.setLyricsTimeline(null);
+            record.setAlignStatus("");
+            record.setAlignError("");
             generationMapper.update(null, new LambdaUpdateWrapper<AiMusicGeneration>()
                     .eq(AiMusicGeneration::getId, record.getId())
-                    .set(AiMusicGeneration::getLyricsTimeline, null));
+                    .set(AiMusicGeneration::getLyricsTimeline, null)
+                    .set(AiMusicGeneration::getAlignStatus, "")
+                    .set(AiMusicGeneration::getAlignError, ""));
         }
         return toResponse(record);
     }
@@ -993,6 +1001,8 @@ public class MusicGenerationService {
         response.setPrompt(record.getPrompt());
         response.setLyrics(record.getLyrics());
         response.setLyricsAligned(StringUtils.hasText(record.getLyricsTimeline()));
+        response.setAlignStatus(record.getAlignStatus() == null ? "" : record.getAlignStatus());
+        response.setAlignError(record.getAlignError() == null ? "" : record.getAlignError());
         response.setDurationSec(record.getDurationSec());
         response.setSeed(record.getSeed());
         response.setSteps(record.getNumInferenceSteps());

@@ -1,5 +1,6 @@
 package com.collect.ai.rag.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.collect.ai.entity.AiMusicGeneration;
 import com.collect.ai.mapper.AiMusicGenerationMapper;
 import com.collect.ai.rag.config.WhisperxProperties;
@@ -10,6 +11,8 @@ import io.minio.StatObjectArgs;
 import io.minio.StatObjectResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import tools.jackson.databind.JsonNode;
@@ -28,11 +31,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * whisperX 歌词对齐：把生成音频发送到 whisperX 转写服务（官方 CLI 的 HTTP 封装，POST /transcribe），
  * 取回转写结果的词级时间戳，再经 {@link LyricsTimelineMatcher} 与已知歌词逐行匹配，
  * 行级时间轴保存到 ai_music_generation.lyrics_timeline（播放器据此精确同步歌词）。
+ *
+ * 对齐为异步任务（转写耗时可达分钟级）：submitAlign 同步校验后置 ALIGNING 并交后台线程执行，
+ * 立即返回；完成后置 ALIGNED（时间轴落库）或 FAILED（原因见 align_error），前端轮询详情接口获取状态。
  *
  * whisperX 服务只做转写、不支持「传入歌词强制对齐」，对齐质量取决于识别结果与歌词的吻合程度：
  * 匹配到的行取段/词级时间，未匹配的行按字符权重插值。服务地址/语言/超时来自 app.ai.whisperx
@@ -49,6 +57,12 @@ public class LyricsAlignService {
     private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
     /** 失败信息附加的服务日志尾部长度：whisperX 500 响应 detail.log 为完整 CLI 日志，截尾即可定位问题 */
     private static final int MAX_ERROR_LOG_CHARS = 300;
+    /** 对齐状态机（ai_music_generation.align_status）：空=未对齐/已重置 */
+    public static final String ALIGN_STATUS_ALIGNING = "ALIGNING";
+    public static final String ALIGN_STATUS_ALIGNED = "ALIGNED";
+    public static final String ALIGN_STATUS_FAILED = "FAILED";
+    /** 失败原因落库长度上限（align_error 列 512，留余量） */
+    private static final int MAX_ERROR_LENGTH = 500;
 
     /** 固定 HTTP/1.1：whisperX 服务（uvicorn）不支持 h2c 升级，JDK 客户端默认的升级探测会触发其 "Unsupported upgrade request" 告警 */
     private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
@@ -57,26 +71,38 @@ public class LyricsAlignService {
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
+    /**
+     * 对齐执行器：单线程守护——对齐任务耗时长（转写可达分钟级），单线程天然串行
+     * （whisperX 服务本身是瓶颈，并行无益）；进程退出时在途任务被中断，
+     * 残留 ALIGNING 记录由下次启动的 resetStaleAligning 清理。
+     */
+    private final ExecutorService alignExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "lyrics-align");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     private final AiMusicGenerationMapper generationMapper;
     private final MinioClient minioClient;
     private final WhisperxProperties properties;
     private final ObjectMapper objectMapper;
 
     /**
-     * 对齐单条生成记录的歌词：转写音频 → 与歌词匹配 → 时间轴落库。
-     * 仅记录所有者或管理员可操作；排队/生成中、无歌词或无音频的记录不可对齐。
+     * 提交歌词对齐（异步）：同步校验通过后标记 ALIGNING 并交后台线程执行，立即返回；
+     * 前端轮询详情接口获取终态（ALIGNED=时间轴已落库，FAILED=align_error 为原因）。
+     * 仅记录所有者或管理员可操作；排队/生成中/对齐中、无歌词或无音频的记录不可提交。
      */
-    public void align(Long id, Long userId, boolean admin) {
-        AiMusicGeneration record = id == null ? null : generationMapper.selectById(id);
-        if (record == null) {
-            throw new BizException("生成记录不存在");
-        }
+    public void submitAlign(Long id, Long userId, boolean admin) {
+        AiMusicGeneration record = requireRecord(id);
         if (!admin && !Objects.equals(record.getUserId(), userId)) {
             throw new BizException("无权操作该生成记录");
         }
         if (MusicGenerationService.STATUS_QUEUED.equals(record.getStatus())
                 || MusicGenerationService.STATUS_GENERATING.equals(record.getStatus())) {
             throw new BizException("记录正在生成中，暂无法对齐歌词，请等待生成完成");
+        }
+        if (ALIGN_STATUS_ALIGNING.equals(record.getAlignStatus())) {
+            throw new BizException("歌词对齐进行中，请等待完成");
         }
         if (!StringUtils.hasText(record.getLyrics())) {
             throw new BizException("该生成记录没有歌词，无法对齐");
@@ -87,17 +113,75 @@ public class LyricsAlignService {
         if (!StringUtils.hasText(properties.getBaseUrl())) {
             throw new BizException("whisperX 歌词对齐服务未配置，请在「音乐生成 → 接口配置」填写服务地址");
         }
-
-        byte[] audio = fetchAudio(record);
-        LyricsTimelineMatcher.Transcript transcript = transcribe(audio, record);
-        double fallbackDuration = record.getDurationSec() == null ? 0 : record.getDurationSec();
-        LyricsTimelineMatcher.Timeline timeline =
-                LyricsTimelineMatcher.match(record.getLyrics(), transcript, fallbackDuration);
-        record.setLyricsTimeline(writeTimelineJson(timeline));
+        record.setAlignStatus(ALIGN_STATUS_ALIGNING);
+        record.setAlignError("");
         record.setUpdateTime(LocalDateTime.now());
         generationMapper.updateById(record);
-        log.info("whisperX 歌词对齐完成: id={}, language={}, lines={}, durationSec={}",
-                id, timeline.language(), timeline.lines().size(), timeline.duration());
+        Long recordId = record.getId();
+        alignExecutor.submit(() -> performAlign(recordId));
+        log.info("whisperX 歌词对齐任务已提交: id={}", recordId);
+    }
+
+    /**
+     * 后台执行对齐：重取记录（对齐期间歌词编辑被拦截，内容稳定）→ 转写 → 匹配 → 落库。
+     * 成功置 ALIGNED；失败置 FAILED 并记录原因（保留旧时间轴：歌词未变，旧结果仍可用）。
+     */
+    private void performAlign(Long id) {
+        AiMusicGeneration record = generationMapper.selectById(id);
+        if (record == null) {
+            log.info("whisperX 歌词对齐任务跳过（记录已删除）: id={}", id);
+            return;
+        }
+        try {
+            byte[] audio = fetchAudio(record);
+            LyricsTimelineMatcher.Transcript transcript = transcribe(audio, record);
+            double fallbackDuration = record.getDurationSec() == null ? 0 : record.getDurationSec();
+            LyricsTimelineMatcher.Timeline timeline =
+                    LyricsTimelineMatcher.match(record.getLyrics(), transcript, fallbackDuration);
+            long matched = timeline.lines().stream().filter(LyricsTimelineMatcher.TimelineLine::matched).count();
+            record.setLyricsTimeline(writeTimelineJson(timeline));
+            record.setAlignStatus(ALIGN_STATUS_ALIGNED);
+            record.setAlignError("");
+            record.setUpdateTime(LocalDateTime.now());
+            generationMapper.updateById(record);
+            log.info("whisperX 歌词对齐完成: id={}, language={}, lines={}, matched={}, durationSec={}",
+                    id, timeline.language(), timeline.lines().size(), matched, timeline.duration());
+        } catch (Exception e) {
+            String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            log.warn("whisperX 歌词对齐失败: id={}, 原因={}", id, reason);
+            try {
+                record.setAlignStatus(ALIGN_STATUS_FAILED);
+                record.setAlignError(truncate(reason, MAX_ERROR_LENGTH));
+                record.setUpdateTime(LocalDateTime.now());
+                generationMapper.updateById(record);
+            } catch (Exception updateError) {
+                log.warn("写入歌词对齐失败状态失败: id={}, 原因={}", id, updateError.getMessage());
+            }
+        }
+    }
+
+    /** 服务启动时重置残留的 ALIGNING 记录为 FAILED：在途对齐任务随进程退出被中断，不会自行完成 */
+    @EventListener(ApplicationReadyEvent.class)
+    public void resetStaleAligning() {
+        try {
+            int reset = generationMapper.update(null, new LambdaUpdateWrapper<AiMusicGeneration>()
+                    .eq(AiMusicGeneration::getAlignStatus, ALIGN_STATUS_ALIGNING)
+                    .set(AiMusicGeneration::getAlignStatus, ALIGN_STATUS_FAILED)
+                    .set(AiMusicGeneration::getAlignError, "服务重启，对齐中断"));
+            if (reset > 0) {
+                log.warn("已重置 {} 条服务重启中断的歌词对齐记录为 FAILED", reset);
+            }
+        } catch (Exception e) {
+            log.warn("清理残留歌词对齐记录失败: {}", e.getMessage());
+        }
+    }
+
+    private AiMusicGeneration requireRecord(Long id) {
+        AiMusicGeneration record = id == null ? null : generationMapper.selectById(id);
+        if (record == null) {
+            throw new BizException("生成记录不存在");
+        }
+        return record;
     }
 
     /** 从 MinIO 读取完整音频：先 stat 校验大小上限，再整段读入（转写需要完整文件） */

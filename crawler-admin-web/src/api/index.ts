@@ -215,9 +215,9 @@ export const musicHistoryAudio = (id: string) =>
   request.get(`/ai/music/history/${id}/audio`, { responseType: 'blob', timeout: 0 })
 export const musicHistoryLyrics = (id: string) =>
   request.get(`/ai/music/history/${id}/lyrics`)
-/** whisperX 歌词对齐：转写音频并与歌词匹配，生成行级时间轴并返回最新记录；CPU 转写耗时可能较长，不设超时 */
+/** whisperX 歌词对齐（异步任务）：提交即返回最新记录（alignStatus=ALIGNING）；完成后轮询详情接口获取 ALIGNED/FAILED */
 export const alignMusicLyrics = (id: string) =>
-  request.post(`/ai/music/history/${id}/align-lyrics`, {}, { timeout: 0 })
+  request.post(`/ai/music/history/${id}/align-lyrics`, {})
 export const renameMusicHistory = (id: string, name: string) =>
   request.put(`/ai/music/history/${id}/name`, { name })
 export const updateMusicHistory = (id: string, data: {

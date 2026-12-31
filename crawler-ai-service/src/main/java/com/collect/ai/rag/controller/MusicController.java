@@ -148,11 +148,11 @@ public class MusicController {
         return R.ok(musicGenerationService.getLyrics(id, LoginUtils.getUserId(), isAdmin()));
     }
 
-    @Operation(summary = "whisperX 歌词对齐：转写生成音频并与歌词匹配，生成行级时间轴（转写耗时可能较长）")
+    @Operation(summary = "whisperX 歌词对齐（异步）：立即返回，后台转写+匹配；轮询详情接口获取状态（alignStatus=ALIGNED/FAILED）")
     @PostMapping("/history/{id}/align-lyrics")
     public R<MusicGenerationResponse> alignLyrics(@PathVariable Long id) {
         requireMusicPermission();
-        lyricsAlignService.align(id, LoginUtils.getUserId(), isAdmin());
+        lyricsAlignService.submitAlign(id, LoginUtils.getUserId(), isAdmin());
         return R.ok(musicGenerationService.getRecord(id, LoginUtils.getUserId(), isAdmin()));
     }
 

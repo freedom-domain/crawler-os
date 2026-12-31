@@ -25,6 +25,10 @@ public class MusicGenerationResponse {
     private Boolean lyricsAligned;
     /** whisperX 对齐的歌词时间轴 JSON：仅详情/对齐接口返回（列表不携带，避免分页响应过大） */
     private String lyricsTimeline;
+    /** 歌词对齐状态：空=未对齐，ALIGNING=对齐中，ALIGNED=已对齐，FAILED=失败（前端据此控制入口与轮询） */
+    private String alignStatus;
+    /** 歌词对齐失败原因（FAILED 时有值） */
+    private String alignError;
     private Integer durationSec;
     private Integer seed;
     private Integer steps;
