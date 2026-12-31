@@ -496,7 +496,7 @@ import { musicHistoryDetail } from '@/api'
 import { useUserStore } from '@/stores/user'
 import { useMusicPlayerStore } from '@/stores/musicPlayer'
 import { formatDateTime } from '@/utils/dateTime'
-import { buildTimeline, findActiveIndex, parseLyrics } from '@/utils/lyricsSync'
+import { buildTimeline, findActiveIndex, parseAlignedTimeline, parseLyrics } from '@/utils/lyricsSync'
 
 /** 播放器曲目信息：来自音乐生成历史记录。 */
 export interface MusicPlayerTrack {
@@ -513,6 +513,10 @@ export interface MusicPlayerTrack {
   style?: string
   /** 歌词文本：历史列表/详情接口随记录返回；空字符串表示纯音乐；缺省时按需请求详情接口 */
   lyrics?: string
+  /** 歌词时间轴是否已用 whisperX 对齐：已对齐的曲目按需请求详情接口获取时间轴 */
+  lyricsAligned?: boolean
+  /** whisperX 对齐时间轴 JSON：详情/对齐接口随记录返回；缺省时播放器退回字符权重估算 */
+  lyricsTimeline?: string
 }
 
 const props = defineProps<{ track: MusicPlayerTrack | null }>()
@@ -951,28 +955,29 @@ const lyricsVisible = ref(false)
 const lyricsListRef = ref<HTMLElement | null>(null)
 /** 当前曲目歌词文本：空字符串表示纯音乐（无歌词） */
 const lyricsText = ref('')
+/** whisperX 对齐时间轴 JSON（详情接口返回）：空字符串表示未对齐，退回字符权重估算 */
+const lyricsTimelineText = ref('')
 const lyricsLoading = ref(false)
 const lyricsError = ref('')
 
-/** 歌词缓存：曲目 ID → 歌词文本（空字符串为纯音乐）；失败不缓存，下次打开面板重试 */
-const lyricsCache = new Map<string, string>()
+/** 歌词缓存：曲目 ID → { 歌词文本, 对齐时间轴 JSON }；失败不缓存，下次打开面板重试 */
+const lyricsCache = new Map<string, { text: string; timeline: string }>()
 
-/** 按需拉取歌词：曲目对象未携带 lyrics 字段时（如旧版本持久化到 localStorage 的数据） */
+/** 按需拉取歌词与对齐时间轴：曲目对象未携带 lyrics/timeline 字段时（如旧版本持久化到 localStorage 的数据） */
 const fetchLyrics = async (track: MusicPlayerTrack) => {
   const key = String(track.id)
-  const cached = lyricsCache.get(key)
-  if (cached !== undefined) {
-    lyricsText.value = cached
-    return
-  }
   lyricsLoading.value = true
   lyricsError.value = ''
   try {
     const res: any = await musicHistoryDetail(String(track.id))
     const text = typeof res?.data?.lyrics === 'string' ? res.data.lyrics : ''
-    lyricsCache.set(key, text)
+    const timeline = typeof res?.data?.lyricsTimeline === 'string' ? res.data.lyricsTimeline : ''
+    lyricsCache.set(key, { text, timeline })
     // 请求期间若已切曲，只写缓存不回写面板
-    if (props.track && String(props.track.id) === key) lyricsText.value = text
+    if (props.track && String(props.track.id) === key) {
+      lyricsText.value = text
+      lyricsTimelineText.value = timeline
+    }
   } catch {
     // 请求拦截器已提示错误；面板内仅展示空态文案
     if (props.track && String(props.track.id) === key) lyricsError.value = '歌词加载失败'
@@ -981,28 +986,55 @@ const fetchLyrics = async (track: MusicPlayerTrack) => {
   }
 }
 
-// 切曲时重置并加载歌词：优先用曲目自带字段，缺省时请求详情接口
+/** 清除某曲目歌词缓存并重载：外部完成歌词对齐后调用，使播放器使用最新时间轴 */
+const invalidateLyrics = (id: string | number) => {
+  const key = String(id)
+  lyricsCache.delete(key)
+  if (props.track && String(props.track.id) === key) {
+    void fetchLyrics(props.track)
+  }
+}
+
+// 切曲时重置并加载歌词：优先用曲目自带字段（歌词/时间轴），缺省或已对齐但行内无时间轴时请求详情接口
 watch(() => props.track, (track) => {
   lyricsText.value = ''
+  lyricsTimelineText.value = ''
   lyricsLoading.value = false
   lyricsError.value = ''
   if (!track) return
-  if (typeof track.lyrics === 'string') {
-    lyricsText.value = track.lyrics
-    lyricsCache.set(String(track.id), track.lyrics)
+  const key = String(track.id)
+  const cached = lyricsCache.get(key)
+  if (cached) {
+    lyricsText.value = cached.text
+    lyricsTimelineText.value = cached.timeline
     return
   }
+  const trackTimeline = typeof track.lyricsTimeline === 'string' ? track.lyricsTimeline : ''
+  if (typeof track.lyrics === 'string') {
+    lyricsText.value = track.lyrics
+    lyricsTimelineText.value = trackTimeline
+    // 明确未对齐且歌词已知：无需请求详情接口；
+    // lyricsAligned 缺省（旧版持久化的播放列表/播放历史/刷新恢复的当前曲目）视为对齐状态未知，
+    // 走详情接口确认，避免已对齐曲目被旧数据误判为未对齐
+    if (track.lyricsAligned === false) {
+      lyricsCache.set(key, { text: track.lyrics, timeline: trackTimeline })
+      return
+    }
+  }
+  // 歌词缺省、已对齐但行内无时间轴、或对齐状态未知（旧数据）：请求详情接口补全（歌词 + 时间轴 + 对齐状态）
   void fetchLyrics(track)
 }, { immediate: true })
 
 /** 解析后的歌词行 */
 const lyricLines = computed(() => parseLyrics(lyricsText.value))
+/** whisperX 对齐时间轴（后端保存的识别时间戳）；缺失/非法时为 null */
+const alignedTimedLyrics = computed(() => parseAlignedTimeline(lyricsTimelineText.value))
 /** 是否含 LRC 时间戳：决定提示文案（精确同步 / 估算） */
 const hasLrcTimestamps = computed(() => lyricLines.value.some(line => line.timestamp !== null))
 /** 歌词时间轴用的总时长：优先音频实际时长，未加载时退回曲目配置时长 */
 const lyricDuration = computed(() => duration.value || Number(props.track?.durationSec) || 0)
-/** 带时间轴的歌词行 */
-const timedLyrics = computed(() => buildTimeline(lyricLines.value, lyricDuration.value))
+/** 带时间轴的歌词行：优先对齐时间轴，未对齐时按 LRC 锚点/字符权重估算 */
+const timedLyrics = computed(() => alignedTimedLyrics.value ?? buildTimeline(lyricLines.value, lyricDuration.value))
 /** 当前高亮的歌词行下标：时长未知（-1）时不高亮 */
 const activeLyricIndex = computed(() =>
   lyricDuration.value > 0 ? findActiveIndex(timedLyrics.value, currentTime.value) : -1
@@ -1010,6 +1042,7 @@ const activeLyricIndex = computed(() =>
 
 const lyricsHint = computed(() => {
   if (!lyricLines.value.length) return ''
+  if (alignedTimedLyrics.value) return 'whisperX 对齐时间轴，按识别时间戳精确同步；点击行可跳转'
   if (lyricDuration.value <= 0) return '音频加载完成后即可生成时间轴'
   return hasLrcTimestamps.value
     ? '含时间戳歌词，按时间戳精确同步；点击行可跳转'
@@ -1438,7 +1471,7 @@ onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
   document.addEventListener('fullscreenchange', onFullscreenChange)
   // 注册播放器方法到全局 store，页面（如音乐生成）通过 store 调用播放/播放列表操作
-  musicPlayerStore.registerControls({ restart, addToPlaylist, removeFromPlaylist, handleTracksDeleted })
+  musicPlayerStore.registerControls({ restart, addToPlaylist, removeFromPlaylist, handleTracksDeleted, invalidateLyrics })
   // 跨标签单例：建立 BroadcastChannel 监听其他标签的播放协调；页面隐藏/关闭前通知其他标签
   if (typeof BroadcastChannel !== 'undefined') {
     playerChannel = new BroadcastChannel('crawler-music-player')

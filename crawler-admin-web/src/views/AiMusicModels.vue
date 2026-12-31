@@ -221,7 +221,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Close, Delete, Edit, Star } from '@element-plus/icons-vue'
+import { Close, CopyDocument, Delete, Edit, Star } from '@element-plus/icons-vue'
 import TableRowActions, { type TableRowAction } from '@/components/TableRowActions.vue'
 import {
   createMusicProtocol,
@@ -230,7 +230,7 @@ import {
   musicProtocols,
   updateMusicProtocol
 } from '@/api'
-import { providerOptionLabel, providerTypeLabel, type ModelProvider } from '@/utils/modelProviders'
+import { providerOptionLabel, providerTypeLabel, uniqueCopyName, type ModelProvider } from '@/utils/modelProviders'
 
 defineProps<{ embedded?: boolean }>()
 
@@ -262,7 +262,7 @@ interface MusicProtocol {
 
 const API_STYLE_LABELS: Record<string, string> = {
   acestep15: 'ACE-Step 1.5',
-  ace: 'ACE music（旧版）'
+  ace: 'ACE music'
 }
 
 const apiStyleLabel = (apiStyle: string) => API_STYLE_LABELS[apiStyle] || apiStyle
@@ -331,6 +331,7 @@ const rowActions = (protocol: MusicProtocol): TableRowAction[] => [
     disabled: protocol.defaultModel || settingDefaultId.value !== null
   },
   { command: 'edit', label: '编辑', icon: Edit },
+  { command: 'copy', label: '复制', icon: CopyDocument },
   { command: 'delete', label: '删除', icon: Delete, danger: true }
 ]
 
@@ -406,6 +407,33 @@ const openEdit = (protocol: MusicProtocol) => {
     clearApiKey: false,
     enabled: protocol.enabled,
     defaultModel: protocol.defaultModel,
+    defaultDurationSec: protocol.defaultDurationSec ?? BUILTIN_DEFAULTS.defaultDurationSec,
+    maxDurationSec: protocol.maxDurationSec ?? BUILTIN_DEFAULTS.maxDurationSec,
+    minDurationSec: protocol.minDurationSec ?? BUILTIN_DEFAULTS.minDurationSec,
+    defaultSteps: protocol.defaultSteps ?? BUILTIN_DEFAULTS.defaultSteps,
+    defaultSamplerMode: protocol.defaultSamplerMode || BUILTIN_DEFAULTS.defaultSamplerMode,
+    defaultLoopDepth: protocol.defaultLoopDepth ?? BUILTIN_DEFAULTS.defaultLoopDepth,
+    defaultLanguage: protocol.defaultLanguage || BUILTIN_DEFAULTS.defaultLanguage,
+    audioFormat: protocol.audioFormat || 'mp3'
+  })
+  drawerVisible.value = true
+}
+
+/** 复制档案：以源档案参数预填新增表单（名称取「副本」唯一名）；API Key 不复制（留空用供应商密钥），
+ *  默认标记不继承（默认模型全局唯一，避免抢占），如需默认由用户勾选。 */
+const openCopy = (protocol: MusicProtocol) => {
+  editingId.value = null
+  editingDirectUrl.value = ''
+  apiKeyConfigured.value = false
+  Object.assign(form, {
+    name: uniqueCopyName(protocol.name, protocols.value.map(item => item.name), 64),
+    apiStyle: protocol.apiStyle,
+    providerId: protocol.providerId ?? '',
+    model: protocol.model,
+    apiKey: '',
+    clearApiKey: false,
+    enabled: protocol.enabled,
+    defaultModel: false,
     defaultDurationSec: protocol.defaultDurationSec ?? BUILTIN_DEFAULTS.defaultDurationSec,
     maxDurationSec: protocol.maxDurationSec ?? BUILTIN_DEFAULTS.maxDurationSec,
     minDurationSec: protocol.minDurationSec ?? BUILTIN_DEFAULTS.minDurationSec,
@@ -532,6 +560,7 @@ const removeModel = async (protocol: MusicProtocol) => {
 const handleRowAction = (command: string, protocol: MusicProtocol) => {
   if (command === 'set-default') void setDefaultModel(protocol)
   else if (command === 'edit') openEdit(protocol)
+  else if (command === 'copy') openCopy(protocol)
   else if (command === 'delete') void removeModel(protocol)
 }
 

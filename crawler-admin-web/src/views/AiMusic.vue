@@ -110,7 +110,11 @@
                   <el-dropdown-menu>
                     <el-dropdown-item command="download" :icon="Download" :disabled="isPendingStatus(row.status)">下载音频</el-dropdown-item>
                     <el-dropdown-item v-if="row.lyrics" command="lyrics" :icon="Document">歌词</el-dropdown-item>
+                    <el-dropdown-item v-if="row.lyrics && !isPendingStatus(row.status)" command="align" :icon="MagicStick">
+                      {{ row.lyricsAligned ? '重新对齐歌词' : '歌词对齐' }}
+                    </el-dropdown-item>
                     <el-dropdown-item command="add-playlist" :icon="FolderAdd" :disabled="isPendingStatus(row.status)">加入播放列表</el-dropdown-item>
+                    <el-dropdown-item command="edit" :icon="Edit" :disabled="isPendingStatus(row.status)">编辑</el-dropdown-item>
                     <el-dropdown-item command="rename" :icon="EditPen">重命名</el-dropdown-item>
                     <el-dropdown-item command="delete" :icon="Delete" divided class="is-danger">删除</el-dropdown-item>
                   </el-dropdown-menu>
@@ -133,7 +137,8 @@
       />
     </el-card>
 
-    <el-dialog v-model="lyricsDialogVisible" title="歌词预览" width="680px">
+    <!-- 歌词预览抽屉：原始歌词 / whisperX 对齐时间轴（逐行时间戳 + 实配/插值标记） -->
+    <el-drawer v-model="lyricsDialogVisible" title="歌词预览" direction="rtl" size="min(640px, 94vw)" append-to-body>
       <template v-if="lyricsRecord">
         <div class="lyrics-dialog-meta">
           <span>名称：{{ lyricsRecord.name || `曲目 #${lyricsRecord.id}` }}</span>
@@ -141,14 +146,46 @@
           <span>时长：{{ lyricsRecord.durationSec }} 秒</span>
           <span>字数：{{ [...(lyricsRecord.lyrics || '')].length }}</span>
         </div>
-        <div class="lyrics-dialog-text">{{ lyricsRecord.lyrics }}</div>
+        <!-- 对齐结果（仅已对齐曲目显示）：逐行时间轴 + 实配/插值标记，可切回原始歌词 -->
+        <div v-if="lyricsRecord.lyricsAligned" class="lyrics-align-header">
+          <span class="lyrics-align-title">对齐结果（whisperX）</span>
+          <el-button link type="primary" size="small"
+            @click="lyricsViewMode = lyricsViewMode === 'aligned' ? 'raw' : 'aligned'">
+            {{ lyricsViewMode === 'aligned' ? '查看原始歌词' : '查看对齐时间轴' }}
+          </el-button>
+        </div>
+        <div v-if="lyricsRecord.lyricsAligned && lyricsViewMode === 'aligned'" v-loading="lyricsTimelineLoading">
+          <template v-if="lyricsTimeline">
+            <div class="lyrics-dialog-meta lyrics-align-meta">
+              <span>识别语言：{{ lyricsTimeline.language || '—' }}</span>
+              <span>音频时长：{{ lyricsTimeline.duration }} 秒</span>
+              <span>歌词行：{{ lyricsTimeline.lines.length }}</span>
+              <span>实配：{{ lyricsMatchedCount }} 行</span>
+              <span>插值：{{ lyricsTimeline.lines.length - lyricsMatchedCount }} 行</span>
+            </div>
+            <div class="lyrics-align-list">
+              <div v-for="(line, index) in lyricsTimeline.lines" :key="index"
+                class="lyrics-align-line" :class="{ 'is-interpolated': !line.matched }">
+                <span class="lyrics-align-time">{{ formatLyricTime(line.start) }}</span>
+                <span class="lyrics-align-text">{{ line.text }}</span>
+                <el-tag v-if="line.words?.length" size="small" type="warning" effect="plain">词 {{ line.words.length }}</el-tag>
+                <el-tag v-if="line.matched" size="small" type="success" effect="plain">实配</el-tag>
+                <el-tag v-else size="small" type="info" effect="plain">插值</el-tag>
+              </div>
+            </div>
+          </template>
+          <div v-else-if="!lyricsTimelineLoading" class="lyrics-align-empty">
+            暂无对齐时间轴数据：该时间轴可能由旧版本生成（无 matched 标记），重新对齐即可
+          </div>
+        </div>
+        <div v-if="!lyricsRecord.lyricsAligned || lyricsViewMode === 'raw'" class="lyrics-dialog-text">{{ lyricsRecord.lyrics }}</div>
       </template>
       <template #footer>
         <el-button @click="lyricsDialogVisible = false">关闭</el-button>
         <el-button :icon="CopyDocument" @click="copyLyrics(lyricsRecord)">复制歌词</el-button>
         <el-button type="primary" :icon="Download" @click="downloadLyrics(lyricsRecord)">下载歌词</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
 
     <!-- 曲目详情抽屉：完整参数与风格描述/歌词（列表中不再展示风格描述列，此处查看）；
          分区布局与运行详情抽屉一致，播放按钮置于顶部名称栏 -->
@@ -162,14 +199,23 @@
             <el-tag v-else-if="detailRecord.status === 'GENERATING'" size="small" type="warning">生成中</el-tag>
             <el-tag v-else size="small" type="success">已完成</el-tag>
           </div>
-          <el-button
-            v-if="!isPendingStatus(detailRecord.status)"
-            type="primary"
-            :icon="VideoPlay"
-            @click="playRecord(detailRecord)"
-          >
-            播放
-          </el-button>
+          <div class="track-detail-actions">
+            <el-button
+              :icon="Edit"
+              :disabled="isPendingStatus(detailRecord.status)"
+              @click="openEditRecord(detailRecord)"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-if="!isPendingStatus(detailRecord.status)"
+              type="primary"
+              :icon="VideoPlay"
+              @click="playRecord(detailRecord)"
+            >
+              播放
+            </el-button>
+          </div>
         </div>
 
         <!-- 曲目信息 -->
@@ -265,6 +311,100 @@
           <div class="run-detail-section-title">歌词</div>
           <pre class="run-detail-lyrics">{{ detailRecord.lyrics || '（纯音乐）' }}</pre>
         </div>
+      </template>
+    </el-drawer>
+
+    <!-- 编辑音乐记录信息：只更新名称/主题/情绪/风格/风格描述/歌词，不重新生成音频 -->
+    <el-drawer
+      v-model="editDrawerVisible"
+      title="编辑音乐信息"
+      direction="rtl"
+      size="min(680px, 94vw)"
+      :close-on-click-modal="false"
+      append-to-body
+    >
+      <el-form label-position="top">
+        <el-form-item label="名称" required>
+          <el-input v-model="editForm.name" maxlength="128" show-word-limit placeholder="请输入名称" />
+        </el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="8">
+            <el-form-item label="歌曲主题">
+              <el-select
+                v-model="editForm.theme"
+                filterable
+                clearable
+                allow-create
+                default-first-option
+                placeholder="选择歌曲主题"
+                style="width: 100%"
+              >
+                <el-option-group v-for="group in MUSIC_THEME_GROUPS" :key="group.label" :label="group.label">
+                  <el-option v-for="t in group.styles" :key="t" :label="t" :value="t" />
+                </el-option-group>
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="歌曲情绪">
+              <el-select
+                v-model="editForm.mood"
+                filterable
+                clearable
+                allow-create
+                default-first-option
+                placeholder="选择歌曲情绪"
+                style="width: 100%"
+              >
+                <el-option-group v-for="group in MUSIC_MOOD_GROUPS" :key="group.label" :label="group.label">
+                  <el-option v-for="m in group.styles" :key="m" :label="m" :value="m" />
+                </el-option-group>
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="音乐风格">
+              <el-select
+                v-model="editForm.style"
+                filterable
+                clearable
+                allow-create
+                default-first-option
+                placeholder="选择音乐风格"
+                style="width: 100%"
+              >
+                <el-option-group v-for="group in MUSIC_STYLE_GROUPS" :key="group.label" :label="group.label">
+                  <el-option v-for="s in group.styles" :key="s" :label="s" :value="s" />
+                </el-option-group>
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="音乐风格描述" required>
+          <el-input
+            v-model="editForm.prompt"
+            type="textarea"
+            :rows="4"
+            maxlength="2000"
+            show-word-limit
+            placeholder="请输入音乐风格描述"
+          />
+        </el-form-item>
+        <el-form-item label="歌词">
+          <el-input
+            v-model="editForm.lyrics"
+            type="textarea"
+            :rows="8"
+            maxlength="20000"
+            show-word-limit
+            placeholder="留空表示纯音乐；支持 [前奏]/[主歌]/[副歌] 等段落标记"
+          />
+        </el-form-item>
+        <div class="form-hint">仅更新歌曲信息，不会重新生成音频；生成中的记录不支持编辑</div>
+      </el-form>
+      <template #footer>
+        <el-button @click="editDrawerVisible = false">取消</el-button>
+        <el-button type="primary" :loading="editSaving" @click="saveEditRecord">保存</el-button>
       </template>
     </el-drawer>
 
@@ -1020,9 +1160,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
-import { Close, CopyDocument, Delete, Download, Document, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search, Setting, Timer, VideoPlay } from '@element-plus/icons-vue'
+import { Close, CopyDocument, Delete, Download, Document, Edit, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search, Setting, Timer, VideoPlay } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  alignMusicLyrics,
   createMusicAutoGenTask,
   deleteMusicAutoGenTask,
   deleteMusicHistory,
@@ -1042,6 +1183,7 @@ import {
   renameMusicHistory,
   runMusicAutoGenTaskNow,
   toggleMusicAutoGenTask,
+  updateMusicHistory,
   updateMusicAutoGenTask
 } from '@/api'
 import AiMusicConfig from '@/views/AiMusicConfig.vue'
@@ -1305,10 +1447,56 @@ const copyLyrics = async (record: any) => {
 const lyricsDialogVisible = ref(false)
 const lyricsRecord = ref<any>(null)
 
-/** 打开歌词在线预览弹窗；歌词文本随历史接口返回，无需额外请求。 */
-const openLyricsPreview = (record: any) => {
+/** 对齐时间轴查看：原始 JSON（language/duration/lines[].matched/words）；视图模式默认对齐时间轴 */
+const lyricsTimeline = ref<any>(null)
+const lyricsTimelineLoading = ref(false)
+const lyricsViewMode = ref<'aligned' | 'raw'>('aligned')
+
+/** 实配行数（拿到转写段真实时间的行）；其余为按字符权重插值 */
+const lyricsMatchedCount = computed(() =>
+  (lyricsTimeline.value?.lines || []).filter((line: any) => line.matched).length)
+
+/** 时间轴秒数 → mm:ss.d（按十分之一秒计算，避免 59.97 进位成 "00:60.0"） */
+const formatLyricTime = (seconds: number) => {
+  const tenths = Math.round((Number.isFinite(seconds) && seconds > 0 ? seconds : 0) * 10)
+  const minutes = Math.floor(tenths / 600)
+  const secs = (tenths - minutes * 600) / 10
+  return `${String(minutes).padStart(2, '0')}:${secs < 10 ? '0' : ''}${secs.toFixed(1)}`
+}
+
+/** 解析时间轴 JSON：结构非法返回 null（弹窗展示空态提示） */
+const parseTimelineJson = (raw: string) => {
+  try {
+    const data = JSON.parse(raw)
+    return data && Array.isArray(data.lines) ? data : null
+  } catch {
+    return null
+  }
+}
+
+/** 打开歌词在线预览弹窗；已对齐曲目额外加载对齐时间轴：
+ *  优先用行内自带的时间轴（对齐接口随响应返回），否则请求详情接口（列表接口不携带时间轴）。 */
+const openLyricsPreview = async (record: any) => {
   lyricsRecord.value = record
+  lyricsTimeline.value = null
+  lyricsViewMode.value = 'aligned'
   lyricsDialogVisible.value = true
+  if (!record?.lyricsAligned) return
+  const raw = typeof record.lyricsTimeline === 'string' ? record.lyricsTimeline : ''
+  if (raw) {
+    lyricsTimeline.value = parseTimelineJson(raw)
+    return
+  }
+  lyricsTimelineLoading.value = true
+  try {
+    const res: any = await musicHistoryDetail(String(record.id))
+    const timeline = typeof res?.data?.lyricsTimeline === 'string' ? res.data.lyricsTimeline : ''
+    if (timeline) lyricsTimeline.value = parseTimelineJson(timeline)
+  } catch {
+    // 请求拦截器已提示错误
+  } finally {
+    lyricsTimelineLoading.value = false
+  }
 }
 
 const detailDialogVisible = ref(false)
@@ -1837,17 +2025,143 @@ const handleBatchDelete = async () => {
 }
 
 /** 历史行「更多」下拉菜单命令分发。 */
+/* whisperX 歌词对齐：转写音频并与歌词匹配，生成行级时间轴（CPU 转写可能耗时数分钟）；
+ * 完成后同步行状态并通知播放器刷新缓存（正在播放该曲目时立即使用新时间轴） */
+const aligningId = ref<string | null>(null)
+
+const alignRecordLyrics = async (record: any) => {
+  const id = String(record.id)
+  if (aligningId.value) return
+  const name = record.name || `曲目 #${record.id}`
+  try {
+    await ElMessageBox.confirm(
+      record.lyricsAligned
+        ? `“${name}”已对齐过，重新对齐将覆盖现有时间轴。将转写音频并匹配歌词，可能需要几分钟，确认开始？`
+        : `将对“${name}”转写音频并匹配歌词生成时间轴，可能需要几分钟，确认开始？`,
+      '歌词对齐',
+      { type: 'info' }
+    )
+  } catch {
+    return
+  }
+  aligningId.value = id
+  ElMessage.info('正在对齐歌词，转写可能需要几分钟…')
+  try {
+    const response: any = await alignMusicLyrics(id)
+    const updated = response?.data
+    if (updated && typeof updated === 'object') {
+      Object.assign(record, {
+        lyricsAligned: true,
+        lyricsTimeline: typeof updated.lyricsTimeline === 'string' ? updated.lyricsTimeline : record.lyricsTimeline
+      })
+    } else {
+      record.lyricsAligned = true
+    }
+    musicPlayerStore.invalidateLyrics(id)
+    ElMessage.success('歌词时间轴对齐完成')
+  } catch {
+    // 请求拦截器已提示错误
+  } finally {
+    aligningId.value = null
+  }
+}
+
 const handleRowCommand = (command: string, record: any) => {
   if (command === 'download') {
     downloadRecord(record)
   } else if (command === 'lyrics') {
-    openLyricsPreview(record)
+    void openLyricsPreview(record)
+  } else if (command === 'align') {
+    void alignRecordLyrics(record)
   } else if (command === 'add-playlist') {
     musicPlayerStore.addToPlaylist(record)
+  } else if (command === 'edit') {
+    openEditRecord(record)
   } else if (command === 'rename') {
     renameRecord(record)
   } else if (command === 'delete') {
     removeRecord(record)
+  }
+}
+
+/** 编辑音乐信息表单状态：抽屉保存时提交完整可编辑字段（名称/主题/情绪/风格/描述/歌词） */
+const editDrawerVisible = ref(false)
+const editSaving = ref(false)
+const editRecord = ref<any>(null)
+const editForm = ref({
+  name: '',
+  theme: '',
+  mood: '',
+  style: '',
+  prompt: '',
+  lyrics: ''
+})
+
+const openEditRecord = (record: any) => {
+  if (isPendingStatus(record.status)) {
+    ElMessage.warning('生成中的记录暂不支持编辑，请等待生成完成')
+    return
+  }
+  editRecord.value = record
+  editForm.value = {
+    name: record.name || '',
+    theme: record.theme || '',
+    mood: record.mood || '',
+    style: record.style || '',
+    prompt: record.prompt || '',
+    lyrics: record.lyrics || ''
+  }
+  editDrawerVisible.value = true
+}
+
+/** 保存音乐信息：成功后同步列表行、详情/歌词弹窗与当前播放曲目的元数据，并刷新列表以符合当前搜索筛选 */
+const saveEditRecord = async () => {
+  if (editSaving.value) return
+  const payload = {
+    name: editForm.value.name.trim(),
+    theme: editForm.value.theme.trim(),
+    mood: editForm.value.mood.trim(),
+    style: editForm.value.style.trim(),
+    prompt: editForm.value.prompt.trim(),
+    lyrics: editForm.value.lyrics
+  }
+  if (!payload.name) {
+    ElMessage.warning('请输入名称')
+    return
+  }
+  if (!payload.prompt) {
+    ElMessage.warning('请输入音乐风格描述')
+    return
+  }
+  editSaving.value = true
+  try {
+    const res: any = await updateMusicHistory(String(editRecord.value.id), payload)
+    const updated = res?.data
+    if (!updated) return
+    const record = editRecord.value
+    Object.assign(record, updated)
+    if (detailRecord.value && String(detailRecord.value.id) === String(updated.id)) {
+      Object.assign(detailRecord.value, updated)
+    }
+    if (lyricsRecord.value && String(lyricsRecord.value.id) === String(updated.id)) {
+      Object.assign(lyricsRecord.value, updated)
+    }
+    const playerTrack = musicPlayerStore.currentTrack
+    if (playerTrack && String(playerTrack.id) === String(updated.id)) {
+      Object.assign(playerTrack, {
+        name: updated.name,
+        theme: updated.theme,
+        mood: updated.mood,
+        style: updated.style
+      })
+    }
+    editDrawerVisible.value = false
+    ElMessage.success('音乐信息已更新')
+    await loadData()
+  } catch {
+    // 请求拦截器已提示错误
+  } finally {
+    editSaving.value = false
   }
 }
 
@@ -2238,6 +2552,64 @@ onUnmounted(() => {
   font-size: 13px;
 }
 
+/* 对齐结果查看：头部切换行 + 逐行时间轴列表 */
+.lyrics-align-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 2px 0 6px;
+}
+
+.lyrics-align-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--el-text-color-primary);
+}
+
+.lyrics-align-meta {
+  margin-bottom: 6px;
+}
+
+.lyrics-align-list {
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: 4px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+}
+
+.lyrics-align-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.lyrics-align-line.is-interpolated .lyrics-align-text {
+  color: var(--el-text-color-secondary);
+}
+
+.lyrics-align-time {
+  flex-shrink: 0;
+  font-family: monospace;
+  color: var(--el-color-primary);
+}
+
+.lyrics-align-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.lyrics-align-empty {
+  padding: 14px 0;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
 .lyrics-dialog-text {
   max-height: 55vh;
   overflow-y: auto;
@@ -2255,6 +2627,7 @@ onUnmounted(() => {
 .track-detail-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .track-detail-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .track-detail-name { font-size: 16px; font-weight: 600; color: var(--ink-900); word-break: break-word; }
+.track-detail-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
 /* textarea 字数统计移到输入框下方（Element Plus is-outside 样式），
    避免默认定位在右下角、带不透明背景挡住文字 */

@@ -21,6 +21,10 @@ public class MusicGenerationResponse {
     private String mood;
     private String prompt;
     private String lyrics;
+    /** 歌词时间轴是否已用 whisperX 对齐（列表/详情均返回，供前端标记与入口控制） */
+    private Boolean lyricsAligned;
+    /** whisperX 对齐的歌词时间轴 JSON：仅详情/对齐接口返回（列表不携带，避免分页响应过大） */
+    private String lyricsTimeline;
     private Integer durationSec;
     private Integer seed;
     private Integer steps;

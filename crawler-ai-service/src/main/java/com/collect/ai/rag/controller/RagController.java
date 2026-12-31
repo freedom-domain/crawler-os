@@ -21,10 +21,12 @@ import com.collect.ai.rag.dto.AsrModelResponse;
 import com.collect.ai.rag.dto.AiAssistantDtos;
 import com.collect.ai.rag.dto.AiAssistantRoleDtos;
 import com.collect.ai.rag.dto.AiKnowledgeBaseDtos;
+import com.collect.ai.rag.dto.AudioCppModelDtos;
 import com.collect.ai.rag.service.AiAssistantRoleService;
 import com.collect.ai.rag.service.AiAssistantService;
 import com.collect.ai.rag.service.AiKnowledgeBaseService;
 import com.collect.ai.rag.service.ChatModelService;
+import com.collect.ai.rag.service.AudioCppModelService;
 import com.collect.ai.rag.service.ModelDiscoveryService;
 import com.collect.ai.rag.service.RagConfigService;
 import com.collect.ai.rag.service.ModelProviderService;
@@ -70,6 +72,7 @@ public class RagController {
     private final AsrModelService asrModelService;
     private final ModelDiscoveryService modelDiscoveryService;
     private final ModelProviderService modelProviderService;
+    private final AudioCppModelService audioCppModelService;
     private final AiAssistantService aiAssistantService;
     private final AiAssistantRoleService aiAssistantRoleService;
     private final AiKnowledgeBaseService aiKnowledgeBaseService;
@@ -372,6 +375,60 @@ public class RagController {
         requireAdmin();
         modelProviderService.delete(id);
         return R.ok();
+    }
+
+    @Operation(summary = "读取 audio.cpp 服务已注册的模型列表（含加载状态）")
+    @GetMapping("/audio-cpp/models")
+    public R<java.util.List<AudioCppModelDtos.ModelInfo>> audioCppModels(
+            @RequestParam Long providerId) {
+        requireAdmin();
+        return R.ok(audioCppModelService.listModels(providerId));
+    }
+
+    @Operation(summary = "在 audio.cpp 服务端新增并加载模型（需服务端以 --ui-management 启动）")
+    @PostMapping("/audio-cpp/models/add")
+    public R<AudioCppModelDtos.LoadResponse> addAudioCppModel(
+            @RequestBody AudioCppModelDtos.AddRequest request) {
+        requireAdmin();
+        return R.ok(audioCppModelService.addModel(request));
+    }
+
+    @Operation(summary = "同步/恢复 audio.cpp 模型：把备份中、服务端已不存在的模型重新注册（服务重启后动态模型丢失时用）")
+    @PostMapping("/audio-cpp/models/sync")
+    public R<AudioCppModelDtos.SyncResponse> syncAudioCppModels(
+            @RequestBody AudioCppModelDtos.Request request) {
+        requireAdmin();
+        return R.ok(audioCppModelService.syncModels(
+                request == null ? null : request.getProviderId()));
+    }
+
+    @Operation(summary = "加载 audio.cpp 模型进内存（需服务端以 --ui-management 启动）")
+    @PostMapping("/audio-cpp/models/load")
+    public R<AudioCppModelDtos.LoadResponse> loadAudioCppModel(
+            @RequestBody AudioCppModelDtos.Request request) {
+        requireAdmin();
+        return R.ok(audioCppModelService.loadModel(
+                request == null ? null : request.getProviderId(),
+                request == null ? null : request.getModel()));
+    }
+
+    @Operation(summary = "卸载 audio.cpp 模型（释放显存/内存，下次请求自动重载）")
+    @PostMapping("/audio-cpp/models/unload")
+    public R<AudioCppModelDtos.UnloadResponse> unloadAudioCppModel(
+            @RequestBody AudioCppModelDtos.Request request) {
+        requireAdmin();
+        return R.ok(audioCppModelService.unloadModel(
+                request == null ? null : request.getProviderId(),
+                request == null ? null : request.getModel()));
+    }
+
+    @Operation(summary = "卸载 audio.cpp 服务当前已加载的全部模型")
+    @PostMapping("/audio-cpp/models/unload-all")
+    public R<AudioCppModelDtos.UnloadResponse> unloadAllAudioCppModels(
+            @RequestBody AudioCppModelDtos.Request request) {
+        requireAdmin();
+        return R.ok(audioCppModelService.unloadAll(
+                request == null ? null : request.getProviderId()));
     }
 
     @Operation(summary = "读取向量模型 API Key")

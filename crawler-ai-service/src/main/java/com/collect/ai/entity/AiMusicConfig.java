@@ -25,6 +25,12 @@ public class AiMusicConfig {
     private Integer musicAssistAllTokens;
     /** AI 辅助 token 预算：AI 时长推荐 */
     private Integer musicAssistDurationTokens;
+    /** whisperX 对齐服务基础地址（NULL 沿用 yml/环境变量默认；空字符串表示停用歌词对齐） */
+    private String whisperxBaseUrl;
+    /** whisperX 默认语言代码（NULL 沿用默认；空=服务端自动检测） */
+    private String whisperxLanguage;
+    /** whisperX 对齐请求超时秒数（NULL 沿用默认 600） */
+    private Integer whisperxTimeoutSeconds;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 }

@@ -11,4 +11,10 @@ public class MusicConfigRequest {
     private Integer musicAssistLyricsTokens;
     private Integer musicAssistAllTokens;
     private Integer musicAssistDurationTokens;
+    /** whisperX 对齐服务地址（可空=不修改；空字符串=停用歌词对齐功能） */
+    private String whisperxBaseUrl;
+    /** whisperX 默认语言代码（可空=不修改；空=服务端自动检测） */
+    private String whisperxLanguage;
+    /** whisperX 对齐请求超时秒数（可空=不修改；范围 10-7200） */
+    private Integer whisperxTimeoutSeconds;
 }

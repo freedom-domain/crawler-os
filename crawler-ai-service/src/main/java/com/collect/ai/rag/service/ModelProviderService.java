@@ -52,13 +52,15 @@ public class ModelProviderService {
             Set.of("openai", "dashscope", "voyage", "jina", "cohere", "siliconflow");
     /** audio.cpp 本地音频推理服务（audiocpp_server）：提供 OpenAI 兼容 /v1 接口，默认无鉴权（无需 API Key）。 */
     public static final String AUDIOCPP_PROVIDER_TYPE = "audiocpp";
+    /** ACE-Step 音乐生成服务：由音乐生成协议档案（acestep15 接口风格）调用，仅供音乐生成模型关联，不参与 TTS/ASR/聊天等类型。 */
+    public static final String ACESTEP_PROVIDER_TYPE = "acestep";
     public static final Set<String> TTS_PROVIDER_TYPES =
             Set.of("openai", "dashscope", "siliconflow", AUDIOCPP_PROVIDER_TYPE);
     public static final Set<String> ASR_PROVIDER_TYPES =
             Set.of("openai", "dashscope", "siliconflow", AUDIOCPP_PROVIDER_TYPE);
     public static final Set<String> SUPPORTED_PROVIDER_TYPES = Set.of(
             "openai", "vllm", "ollama", "dashscope", "voyage", "jina", "cohere", "siliconflow",
-            AUDIOCPP_PROVIDER_TYPE);
+            AUDIOCPP_PROVIDER_TYPE, ACESTEP_PROVIDER_TYPE);
 
     /** 是否 audio.cpp 本地服务：该类服务默认无鉴权，绑定模型无需配置 API Key。 */
     public static boolean isAudioCpp(String providerType) {

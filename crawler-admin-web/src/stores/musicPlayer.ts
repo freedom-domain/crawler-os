@@ -8,6 +8,8 @@ interface MusicPlayerControls {
   addToPlaylist: (track: MusicPlayerTrack) => void
   removeFromPlaylist: (id: string | number) => void
   handleTracksDeleted: (ids: (string | number)[]) => void
+  /** 清除某曲目歌词缓存并重载（外部完成歌词对齐后调用） */
+  invalidateLyrics: (id: string | number) => void
 }
 
 /**
@@ -95,10 +97,15 @@ export const useMusicPlayerStore = defineStore('musicPlayer', () => {
     controls?.handleTracksDeleted(ids)
   }
 
+  /** 歌词对齐完成后清除播放器歌词缓存：当前曲目为重载（使用最新时间轴），其余下次播放时生效 */
+  const invalidateLyrics = (id: string | number) => {
+    controls?.invalidateLyrics(id)
+  }
+
   /** 清空当前曲目（播放器关闭按钮/记录被删除） */
   const clearTrack = () => {
     currentTrack.value = null
   }
 
-  return { currentTrack, isPlaying, visible, hidden, setPlaying, setVisible, setHidden, registerControls, play, setTrack, addToPlaylist, removeFromPlaylist, handleTracksDeleted, clearTrack }
+  return { currentTrack, isPlaying, visible, hidden, setPlaying, setVisible, setHidden, registerControls, play, setTrack, addToPlaylist, removeFromPlaylist, handleTracksDeleted, invalidateLyrics, clearTrack }
 })

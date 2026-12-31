@@ -54,6 +54,28 @@ export const deleteModelProvider = (id: string) => request.delete(`/ai/rag/model
 export const getModelProviderApiKey = (id: string) => request.get(`/ai/rag/model-providers/${id}/api-key`)
 export const updateModelProviderApiKey = (id: string, apiKey: string) =>
   request.put(`/ai/rag/model-providers/${id}/api-key`, { apiKey })
+// audio.cpp 模型加载/卸载：加载/卸载耗时可能较长（加载权重、等待在途推理），接口不设超时限制
+export const getAudioCppModels = (providerId: string) =>
+  request.get('/ai/rag/audio-cpp/models', { params: { providerId } })
+/** 在 audio.cpp 服务端新增并加载模型：id/path/family 必填，task/mode 缺省 tts/offline，device 可选 */
+export const addAudioCppModel = (data: {
+  providerId: string
+  id: string
+  path: string
+  family: string
+  task: string
+  mode: string
+  device?: number
+}) => request.post('/ai/rag/audio-cpp/models/add', data, { timeout: 0 })
+/** 同步/恢复：把备份中、audio.cpp 服务端已不存在的模型重新注册（服务重启后动态模型丢失时用）；逐个加载耗时可能较长 */
+export const syncAudioCppModels = (providerId: string) =>
+  request.post('/ai/rag/audio-cpp/models/sync', { providerId }, { timeout: 0 })
+export const loadAudioCppModel = (providerId: string, model: string) =>
+  request.post('/ai/rag/audio-cpp/models/load', { providerId, model }, { timeout: 0 })
+export const unloadAudioCppModel = (providerId: string, model: string) =>
+  request.post('/ai/rag/audio-cpp/models/unload', { providerId, model }, { timeout: 0 })
+export const unloadAllAudioCppModels = (providerId: string) =>
+  request.post('/ai/rag/audio-cpp/models/unload-all', { providerId }, { timeout: 0 })
 export const getAssistants = () => request.get('/ai/rag/assistants')
 export const getAssistantPage = (params: AiManagementPageParams) =>
   request.get('/ai/rag/assistants/page', { params })
@@ -193,8 +215,19 @@ export const musicHistoryAudio = (id: string) =>
   request.get(`/ai/music/history/${id}/audio`, { responseType: 'blob', timeout: 0 })
 export const musicHistoryLyrics = (id: string) =>
   request.get(`/ai/music/history/${id}/lyrics`)
+/** whisperX 歌词对齐：转写音频并与歌词匹配，生成行级时间轴并返回最新记录；CPU 转写耗时可能较长，不设超时 */
+export const alignMusicLyrics = (id: string) =>
+  request.post(`/ai/music/history/${id}/align-lyrics`, {}, { timeout: 0 })
 export const renameMusicHistory = (id: string, name: string) =>
   request.put(`/ai/music/history/${id}/name`, { name })
+export const updateMusicHistory = (id: string, data: {
+  name: string
+  theme?: string
+  mood?: string
+  style?: string
+  prompt: string
+  lyrics?: string
+}) => request.put(`/ai/music/history/${id}`, data)
 export const deleteMusicHistory = (id: string) => request.delete(`/ai/music/history/${id}`)
 export const deleteMusicHistoryBatch = (ids: (string | number)[]) =>
   request.delete('/ai/music/history/batch', { data: { ids } })

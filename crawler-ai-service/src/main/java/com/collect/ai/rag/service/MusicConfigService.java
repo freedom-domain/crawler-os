@@ -3,19 +3,24 @@ package com.collect.ai.rag.service;
 import com.collect.ai.entity.AiMusicConfig;
 import com.collect.ai.mapper.AiMusicConfigMapper;
 import com.collect.ai.rag.config.MusicProperties;
+import com.collect.ai.rag.config.WhisperxProperties;
 import com.collect.ai.rag.dto.MusicConfigRequest;
 import com.collect.ai.rag.dto.MusicConfigResponse;
 import com.collect.common.exception.BizException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
+import java.net.URI;
 import java.time.LocalDateTime;
+import java.util.Set;
 
 /**
- * 音乐生成接口配置：AI 辅助 Token 预算数据库持久化（单行）。
+ * 音乐生成接口配置：AI 辅助 Token 预算与 whisperX 歌词对齐服务配置数据库持久化（单行）。
  * 服务地址/模型名称/API Key 与生成参数默认值由协议档案管理（ai_music_protocol，见 MusicProtocolService）；
- * 启动时加载并应用到 MusicProperties（无记录时按 application.yml/环境变量初始化）；
+ * whisperX 配置 NULL 沿用 application.yml/环境变量（app.ai.whisperx）；
+ * 启动时加载并应用到 MusicProperties/WhisperxProperties（无记录时按 application.yml/环境变量初始化）；
  * 更新时先应用运行时属性再落库，落库失败回滚运行时属性，保持两者一致。
  */
 @Service
@@ -26,6 +31,7 @@ public class MusicConfigService {
 
     private final AiMusicConfigMapper configMapper;
     private final MusicProperties properties;
+    private final WhisperxProperties whisperxProperties;
 
     @jakarta.annotation.PostConstruct
     public void load() {
@@ -65,6 +71,13 @@ public class MusicConfigService {
                 ? properties.getMusicAssistAllTokens() : config.getMusicAssistAllTokens());
         response.setMusicAssistDurationTokens(config.getMusicAssistDurationTokens() == null
                 ? properties.getMusicAssistDurationTokens() : config.getMusicAssistDurationTokens());
+        // whisperX 配置：NULL 按 WhisperxProperties 默认值（yml/环境变量）返回生效值
+        response.setWhisperxBaseUrl(config.getWhisperxBaseUrl() == null
+                ? whisperxProperties.getBaseUrl() : config.getWhisperxBaseUrl());
+        response.setWhisperxLanguage(config.getWhisperxLanguage() == null
+                ? whisperxProperties.getLanguage() : config.getWhisperxLanguage());
+        response.setWhisperxTimeoutSeconds(config.getWhisperxTimeoutSeconds() == null
+                ? whisperxProperties.getTimeoutSeconds() : config.getWhisperxTimeoutSeconds());
         response.setUpdateTime(config.getUpdateTime());
         return response;
     }
@@ -94,12 +107,27 @@ public class MusicConfigService {
             validateAssistTokenBudget(request.getMusicAssistDurationTokens());
             config.setMusicAssistDurationTokens(request.getMusicAssistDurationTokens());
         }
+        if (request.getWhisperxBaseUrl() != null) {
+            validateWhisperxBaseUrl(request.getWhisperxBaseUrl());
+            config.setWhisperxBaseUrl(request.getWhisperxBaseUrl().trim());
+        }
+        if (request.getWhisperxLanguage() != null) {
+            validateWhisperxLanguage(request.getWhisperxLanguage());
+            config.setWhisperxLanguage(request.getWhisperxLanguage().trim());
+        }
+        if (request.getWhisperxTimeoutSeconds() != null) {
+            validateWhisperxTimeout(request.getWhisperxTimeoutSeconds());
+            config.setWhisperxTimeoutSeconds(request.getWhisperxTimeoutSeconds());
+        }
 
         int previousNameTokens = properties.getMusicAssistNameTokens();
         int previousDescriptionTokens = properties.getMusicAssistDescriptionTokens();
         int previousLyricsTokens = properties.getMusicAssistLyricsTokens();
         int previousAllTokens = properties.getMusicAssistAllTokens();
         int previousDurationTokens = properties.getMusicAssistDurationTokens();
+        String previousWhisperxBaseUrl = whisperxProperties.getBaseUrl();
+        String previousWhisperxLanguage = whisperxProperties.getLanguage();
+        int previousWhisperxTimeout = whisperxProperties.getTimeoutSeconds();
         apply(config);
         config.setUpdateTime(LocalDateTime.now());
         try {
@@ -112,6 +140,9 @@ public class MusicConfigService {
             properties.setMusicAssistLyricsTokens(previousLyricsTokens);
             properties.setMusicAssistAllTokens(previousAllTokens);
             properties.setMusicAssistDurationTokens(previousDurationTokens);
+            whisperxProperties.setBaseUrl(previousWhisperxBaseUrl);
+            whisperxProperties.setLanguage(previousWhisperxLanguage);
+            whisperxProperties.setTimeoutSeconds(previousWhisperxTimeout);
             throw e;
         }
         return getConfig();
@@ -143,12 +174,57 @@ public class MusicConfigService {
         if (config.getMusicAssistDurationTokens() != null) {
             properties.setMusicAssistDurationTokens(config.getMusicAssistDurationTokens());
         }
+        // whisperX 配置：NULL 保持 WhisperxProperties 默认值（yml/环境变量）；地址空字符串表示停用歌词对齐
+        if (config.getWhisperxBaseUrl() != null) {
+            whisperxProperties.setBaseUrl(config.getWhisperxBaseUrl());
+        }
+        if (config.getWhisperxLanguage() != null) {
+            whisperxProperties.setLanguage(config.getWhisperxLanguage());
+        }
+        if (config.getWhisperxTimeoutSeconds() != null) {
+            whisperxProperties.setTimeoutSeconds(config.getWhisperxTimeoutSeconds());
+        }
     }
 
     /** Token 预算合法范围校验：128-32768（实际生效值还会按聊天模型上下文长度钳制） */
     private void validateAssistTokenBudget(Integer tokens) {
         if (tokens < 128 || tokens > 32768) {
             throw new BizException("AI 辅助 Token 预算须在 128-32768 之间");
+        }
+    }
+
+    /** whisperX 服务地址：空字符串表示停用功能；否则须为有效 HTTP/HTTPS URL（≤512 字符） */
+    private void validateWhisperxBaseUrl(String baseUrl) {
+        String trimmed = baseUrl == null ? "" : baseUrl.trim();
+        if (trimmed.length() > 512) {
+            throw new BizException("whisperX 服务地址不能超过 512 个字符");
+        }
+        if (trimmed.isEmpty()) {
+            return;
+        }
+        try {
+            URI uri = URI.create(trimmed);
+            if (!Set.of("http", "https").contains(uri.getScheme())
+                    || !StringUtils.hasText(uri.getHost())
+                    || uri.getUserInfo() != null) {
+                throw new IllegalArgumentException();
+            }
+        } catch (IllegalArgumentException e) {
+            throw new BizException("whisperX 服务地址必须是有效的 HTTP 或 HTTPS URL");
+        }
+    }
+
+    /** whisperX 默认语言：≤32 字符（空=服务端自动检测） */
+    private void validateWhisperxLanguage(String language) {
+        if (language != null && language.trim().length() > 32) {
+            throw new BizException("whisperX 默认语言不能超过 32 个字符");
+        }
+    }
+
+    /** whisperX 对齐超时合法范围：10-7200 秒 */
+    private void validateWhisperxTimeout(Integer timeoutSeconds) {
+        if (timeoutSeconds < 10 || timeoutSeconds > 7200) {
+            throw new BizException("whisperX 对齐超时须在 10-7200 秒之间");
         }
     }
 }

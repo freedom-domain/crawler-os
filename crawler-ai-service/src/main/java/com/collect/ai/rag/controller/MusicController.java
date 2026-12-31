@@ -14,9 +14,11 @@ import com.collect.ai.rag.dto.MusicGenerationResponse;
 import com.collect.ai.rag.dto.MusicProtocolRequest;
 import com.collect.ai.rag.dto.MusicProtocolResponse;
 import com.collect.ai.rag.dto.MusicRenameRequest;
+import com.collect.ai.rag.dto.MusicUpdateRequest;
 import com.collect.ai.rag.service.MusicGenerationService;
 import com.collect.ai.rag.service.MusicAutoGenTaskService;
 import com.collect.ai.rag.service.MusicConfigService;
+import com.collect.ai.rag.service.LyricsAlignService;
 import com.collect.ai.rag.service.MusicProtocolService;
 import com.collect.ai.rag.service.RagService;
 import com.collect.common.exception.BizException;
@@ -61,6 +63,7 @@ public class MusicController {
     private final MusicConfigService musicConfigService;
     private final MusicProtocolService musicProtocolService;
     private final MusicAutoGenTaskService musicAutoGenTaskService;
+    private final LyricsAlignService lyricsAlignService;
     private final RagService ragService;
 
     @Operation(summary = "提交音乐生成")
@@ -145,12 +148,27 @@ public class MusicController {
         return R.ok(musicGenerationService.getLyrics(id, LoginUtils.getUserId(), isAdmin()));
     }
 
+    @Operation(summary = "whisperX 歌词对齐：转写生成音频并与歌词匹配，生成行级时间轴（转写耗时可能较长）")
+    @PostMapping("/history/{id}/align-lyrics")
+    public R<MusicGenerationResponse> alignLyrics(@PathVariable Long id) {
+        requireMusicPermission();
+        lyricsAlignService.align(id, LoginUtils.getUserId(), isAdmin());
+        return R.ok(musicGenerationService.getRecord(id, LoginUtils.getUserId(), isAdmin()));
+    }
+
     @Operation(summary = "重命名生成记录")
     @PutMapping("/history/{id}/name")
     public R<String> rename(@PathVariable Long id, @RequestBody MusicRenameRequest request) {
         requireMusicPermission();
         return R.ok(musicGenerationService.rename(id, LoginUtils.getUserId(), isAdmin(),
                 request == null ? null : request.getName()));
+    }
+
+    @Operation(summary = "编辑生成记录信息（名称/主题/情绪/风格/风格描述/歌词，不重新生成音频）")
+    @PutMapping("/history/{id}")
+    public R<MusicGenerationResponse> update(@PathVariable Long id, @RequestBody MusicUpdateRequest request) {
+        requireMusicPermission();
+        return R.ok(musicGenerationService.update(id, LoginUtils.getUserId(), isAdmin(), request));
     }
 
     @Operation(summary = "删除生成记录")

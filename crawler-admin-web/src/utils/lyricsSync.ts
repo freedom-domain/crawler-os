@@ -141,6 +141,38 @@ export const buildTimeline = (lines: LyricLine[], durationSec: number): TimedLyr
   return timed
 }
 
+/**
+ * 解析后端保存的 whisperX 对齐时间轴 JSON（结构见迁移 120 注释：
+ * {language, duration, lines:[{text, section, start, end, words:[{text, start, end}]}]}）。
+ * 结构非法或无有效行时返回 null——调用方据此退回字符权重/LRC 锚点估算。
+ */
+export const parseAlignedTimeline = (raw: string | null | undefined): TimedLyricLine[] | null => {
+  if (!raw) return null
+  try {
+    const data = JSON.parse(raw)
+    const lines = Array.isArray(data?.lines) ? data.lines : []
+    if (!lines.length) return null
+    const timed: TimedLyricLine[] = []
+    for (const line of lines) {
+      const text = typeof line?.text === 'string' ? line.text : ''
+      const start = Number(line?.start)
+      const end = Number(line?.end)
+      if (!text || !Number.isFinite(start) || !Number.isFinite(end)) continue
+      const clampedStart = Math.max(start, 0)
+      timed.push({
+        text,
+        isSection: Boolean(line?.section),
+        timestamp: null,
+        start: clampedStart,
+        end: Math.max(end, clampedStart)
+      })
+    }
+    return timed.length ? timed : null
+  } catch {
+    return null
+  }
+}
+
 /** 当前播放时间对应的歌词行下标（start 单调不减，线性扫描；无行时返回 -1） */
 export const findActiveIndex = (timed: TimedLyricLine[], time: number): number => {
   if (!timed.length) return -1

@@ -1,6 +1,7 @@
 package com.collect.ai.rag.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.collect.ai.entity.AiMusicGeneration;
@@ -9,6 +10,7 @@ import com.collect.ai.mapper.AiMusicGenerationMapper;
 import com.collect.ai.rag.config.MusicProperties;
 import com.collect.ai.rag.dto.MusicGenerateRequest;
 import com.collect.ai.rag.dto.MusicGenerationResponse;
+import com.collect.ai.rag.dto.MusicUpdateRequest;
 import com.collect.common.exception.BizException;
 import io.minio.BucketExistsArgs;
 import io.minio.GetObjectArgs;
@@ -333,7 +335,10 @@ public class MusicGenerationService {
         if (!admin && !Objects.equals(record.getUserId(), userId)) {
             throw new BizException("无权访问该生成记录");
         }
-        return toResponse(record);
+        MusicGenerationResponse response = toResponse(record);
+        // 详情响应携带完整对齐时间轴（列表不携带，避免分页响应过大）
+        response.setLyricsTimeline(record.getLyricsTimeline());
+        return response;
     }
 
     /** 统计当前「排队中/生成中」记录数（即排队长度）：供自动生成任务判断是否达到最大排队数。QUEUED=等待执行线程调度，GENERATING=正在合成。 */
@@ -503,6 +508,71 @@ public class MusicGenerationService {
         record.setUpdateTime(LocalDateTime.now());
         generationMapper.updateById(record);
         return trimmed;
+    }
+
+    /**
+     * 编辑生成记录信息：名称、主题、情绪、风格、风格描述与歌词，仅更新记录元数据，
+     * 不重新生成音频；仅记录所有者或管理员可操作。排队/生成中的记录由后台线程更新，
+     * 为避免编辑内容被生成完成时的记录回写覆盖，暂不允许编辑。
+     */
+    public MusicGenerationResponse update(Long id, Long userId, boolean admin, MusicUpdateRequest request) {
+        AiMusicGeneration record = requireRecord(id);
+        if (!admin && !Objects.equals(record.getUserId(), userId)) {
+            throw new BizException("无权操作该生成记录");
+        }
+        if (STATUS_QUEUED.equals(record.getStatus()) || STATUS_GENERATING.equals(record.getStatus())) {
+            throw new BizException("生成中的记录暂不支持编辑，请等待生成完成");
+        }
+        if (request == null) {
+            throw new BizException("请提供编辑内容");
+        }
+        String name = request.getName() == null ? "" : request.getName().trim();
+        if (!StringUtils.hasText(name)) {
+            throw new BizException("名称不能为空");
+        }
+        if (name.length() > MAX_NAME_LENGTH) {
+            throw new BizException("名称不能超过 " + MAX_NAME_LENGTH + " 个字符");
+        }
+        String style = request.getStyle() == null ? "" : request.getStyle().trim();
+        if (style.length() > MAX_STYLE_LENGTH) {
+            throw new BizException("音乐风格不能超过 " + MAX_STYLE_LENGTH + " 个字符");
+        }
+        String theme = request.getTheme() == null ? "" : request.getTheme().trim();
+        if (theme.length() > MAX_THEME_MOOD_LENGTH) {
+            throw new BizException("歌曲主题不能超过 " + MAX_THEME_MOOD_LENGTH + " 个字符");
+        }
+        String mood = request.getMood() == null ? "" : request.getMood().trim();
+        if (mood.length() > MAX_THEME_MOOD_LENGTH) {
+            throw new BizException("歌曲情绪不能超过 " + MAX_THEME_MOOD_LENGTH + " 个字符");
+        }
+        String prompt = request.getPrompt() == null ? "" : request.getPrompt().trim();
+        if (!StringUtils.hasText(prompt)) {
+            throw new BizException("请输入音乐风格描述");
+        }
+        if (prompt.codePointCount(0, prompt.length()) > MAX_PROMPT_LENGTH) {
+            throw new BizException("音乐风格描述不能超过 " + MAX_PROMPT_LENGTH + " 个字符");
+        }
+        String lyrics = request.getLyrics() == null ? "" : request.getLyrics();
+        if (lyrics.codePointCount(0, lyrics.length()) > MAX_LYRICS_LENGTH) {
+            throw new BizException("歌词不能超过 " + MAX_LYRICS_LENGTH + " 个字符");
+        }
+        boolean lyricsChanged = !Objects.equals(record.getLyrics(), lyrics);
+        record.setName(name);
+        record.setStyle(style);
+        record.setTheme(theme);
+        record.setMood(mood);
+        record.setPrompt(prompt);
+        record.setLyrics(lyrics);
+        record.setUpdateTime(LocalDateTime.now());
+        generationMapper.updateById(record);
+        // 歌词已变更：旧的对齐时间轴不再匹配，显式清空（updateById 忽略 null 字段，需单独置 NULL）
+        if (lyricsChanged && StringUtils.hasText(record.getLyricsTimeline())) {
+            record.setLyricsTimeline(null);
+            generationMapper.update(null, new LambdaUpdateWrapper<AiMusicGeneration>()
+                    .eq(AiMusicGeneration::getId, record.getId())
+                    .set(AiMusicGeneration::getLyricsTimeline, null));
+        }
+        return toResponse(record);
     }
 
     /** 获取生成记录的歌词文本；仅记录所有者或管理员可访问。 */
@@ -922,6 +992,7 @@ public class MusicGenerationService {
         response.setMood(record.getMood());
         response.setPrompt(record.getPrompt());
         response.setLyrics(record.getLyrics());
+        response.setLyricsAligned(StringUtils.hasText(record.getLyricsTimeline()));
         response.setDurationSec(record.getDurationSec());
         response.setSeed(record.getSeed());
         response.setSteps(record.getNumInferenceSteps());

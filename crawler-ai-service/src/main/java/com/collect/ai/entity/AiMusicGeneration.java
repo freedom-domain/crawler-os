@@ -26,6 +26,8 @@ public class AiMusicGeneration {
     private String mood;
     private String prompt;
     private String lyrics;
+    /** whisperX 对齐的歌词时间轴 JSON（行级/词级时间戳）；NULL 表示未对齐，歌词被编辑后清空 */
+    private String lyricsTimeline;
     private Integer durationSec;
     private Integer seed;
     private Integer numInferenceSteps;
