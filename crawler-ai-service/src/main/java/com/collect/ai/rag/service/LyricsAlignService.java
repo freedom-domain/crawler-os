@@ -296,6 +296,11 @@ public class LyricsAlignService {
         return ENGINE_STARS.equals(value) ? ENGINE_STARS : ENGINE_WHISPERX;
     }
 
+    /** 后端写对齐音频的共享目录（去空格）：与 remoteMusicDir 须经 STARS 容器挂载一一对应（宿主 <子目录> ↔ 容器 <同名子目录>） */
+    private String musicDir() {
+        return starsProperties.getMusicDir() == null ? "" : starsProperties.getMusicDir().trim();
+    }
+
     /** STARS 容器内可见的音频目录（去尾部斜杠）：wav_fn 传该目录下的文件名 */
     private String remoteMusicDir() {
         String dir = starsProperties.getRemoteMusicDir() == null ? "" : starsProperties.getRemoteMusicDir().trim();
@@ -313,7 +318,7 @@ public class LyricsAlignService {
 
     /** 音频写入 STARS 共享目录（目录不存在自动创建；STARS 容器经 bind-mount 读取，见 docker-compose crawler-ai-service volumes） */
     private Path writeStarsAudio(byte[] audio, String fileName) {
-        String dir = starsProperties.getMusicDir() == null ? "" : starsProperties.getMusicDir().trim();
+        String dir = musicDir();
         if (!StringUtils.hasText(dir)) {
             throw new BizException("STARS 音频共享目录未配置，请在「音乐生成 → 接口配置」填写");
         }
@@ -382,10 +387,14 @@ public class LyricsAlignService {
         String responseBody = response.body() == null ? "" : response.body();
         if (response.statusCode() != 200) {
             String message = describeStarsError(response.statusCode(), responseBody);
-            // wav_fn not found 多为「STARS 容器音频目录」误填宿主路径：wav_fn 须为 STARS 容器内挂载视角
+            // wav_fn not found 有两类常见原因：①「STARS 容器音频目录」误填宿主路径；②两个音频目录子目录不一一对应
+            // （音频写入「STARS 音频共享目录」对应子目录，wav_fn 却指向「STARS 容器音频目录」下另一子目录）：
+            // 附两目录当前值便于直接核对，避免把子目录不一致误判为路径视角问题
             if (responseBody.contains("wav_fn not found")) {
-                message += "；wav_fn 须为 STARS 容器内挂载视角的路径（如 /data/music-prod/…），当前值疑似宿主路径："
-                        + "请将「STARS 容器音频目录」填为 STARS 容器内对应挂载路径（宿主 /mnt/local/docker/stars/<子目录> ↔ 容器 /data/<子目录>）";
+                message += "；wav_fn 须为 STARS 容器内挂载视角的路径（如 /data/music-prod/…）："
+                        + "请核对「STARS 音频共享目录」（当前 " + musicDir() + "）与「STARS 容器音频目录」（当前 " + remoteMusicDir()
+                        + "）是否一一对应（宿主 /mnt/local/docker/stars/<子目录> ↔ 容器 /data/<子目录>），"
+                        + "误填宿主路径或两者子目录不一致均会报 not found";
             }
             throw new BizException(message);
         }
