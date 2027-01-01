@@ -36,8 +36,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 音乐自动生成任务管理（定时版 AI 一键生成）：任务的增删改查与启停，以及供定时任务调用的「到期触发」。
  *
  * <p>触发时先调用 {@link RagService#generateMusicAssistAll} 由 AI 据任务的选择参数
- * （主题/情绪/风格/乐器/描述）创作歌词与风格描述，再传给 {@link MusicGenerationService#generate}
- * 生成音乐；生成记录归属任务创建者（user_id），每次触发使用随机种子保证结果多样。
+ * （主题/情绪/风格/乐器/描述）创作歌曲名称/风格描述/推荐时长，再传给 {@link MusicGenerationService#generate}
+ * 生成音乐；任务预置歌词时歌词内容不再由 AI 重新生成——仅改编排（文字保持不变，
+ * 走 {@link RagService#generateMusicAssistText} 歌词编排逻辑），留空才由 AI 自由创作歌词；
+ * 生成记录归属任务创建者（user_id），每次触发使用随机种子保证结果多样。
  * 单个任务触发失败只记录日志、不影响其它任务。</p>
  */
 @Slf4j
@@ -265,17 +267,26 @@ public class MusicAutoGenTaskService {
             run.setTheme(theme);
             run.setMood(mood);
             run.setStyle(style);
-            // 歌曲信息（名称/风格描述/推荐时长/歌词）一次性由 AI 生成，不分多次调用；
-            // AI 创作不以任务名称作歌曲名称参考（任务名仅作列表标签，误传会把歌曲名称/歌词带偏）；
-            // 任务预置歌词作为歌词参考（与生成表单「一键生成」同口径），留空由 AI 自由创作
+            // 任务预置歌词时歌词内容不再重新生成：仅改编排（文字保持不变，只调整段落结构/行序/
+            // 重复/断句，与生成表单「AI 生成歌词」严格模式同口径）；留空才由 AI 自由创作歌词
+            boolean presetLyrics = StringUtils.hasText(task.getLyrics());
+            // 歌曲信息（名称/风格描述/推荐时长）一次性由 AI 生成；AI 创作不以任务名称作歌曲名称参考
+            // （任务名仅作列表标签，误传会把歌曲名称带偏）；预置歌词仅作创作参考（名称/描述/时长口径），
+            // 不输出歌词字段，歌词走下方单独的编排调用
             MusicAssistAllResponse assist = ragService.generateMusicAssistAll(
                     null, theme, mood, task.getInstrument(),
-                    style, task.getPrompt(), task.getLyrics(), task.getChatModelId(), true);
+                    style, task.getPrompt(), task.getLyrics(), task.getChatModelId(), !presetLyrics);
             // 歌曲标题：任务填写了标题则以填写的为准（不再用 AI 创作名称）；留空才用 AI 创作名称
             String songName = StringUtils.hasText(task.getTitle()) ? task.getTitle() : assist.getName();
+            // 歌词：预置歌词走编排调用（文字不变，仅改编排）；否则用 assistAll 创作的歌词
+            String lyrics = presetLyrics
+                    ? ragService.generateMusicAssistText("lyrics", songName, style,
+                            StringUtils.hasText(assist.getDescription()) ? assist.getDescription() : task.getPrompt(),
+                            task.getLyrics(), task.getChatModelId())
+                    : assist.getLyrics();
             run.setAiName(assist.getName());
             run.setAiDescription(assist.getDescription());
-            run.setAiLyrics(assist.getLyrics());
+            run.setAiLyrics(lyrics);
             run.setAiDurationSec(assist.getDurationSec());
             int seed = ThreadLocalRandom.current().nextInt(0, 2147483647);
             run.setSeed(seed);
@@ -287,7 +298,7 @@ public class MusicAutoGenTaskService {
             request.setMood(mood);
             // 风格描述：优先用 AI 创作结果，AI 未返回时回退任务的补充描述
             request.setPrompt(StringUtils.hasText(assist.getDescription()) ? assist.getDescription() : task.getPrompt());
-            request.setLyrics(assist.getLyrics());
+            request.setLyrics(lyrics);
             request.setDurationSec(task.getDurationSec() != null ? task.getDurationSec() : assist.getDurationSec());
             request.setLanguage(task.getLanguage());
             request.setProtocolId(task.getProtocolId());

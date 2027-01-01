@@ -1017,7 +1017,7 @@
           <el-input v-model="autoGenForm.prompt" type="textarea" :rows="3" placeholder="可选：补充情绪、意境、乐器、节奏等细节（主题/情绪/风格/乐器/描述至少填一项）" maxlength="2000" />
         </el-form-item>
         <el-form-item label="歌词">
-          <el-input v-model="autoGenForm.lyrics" type="textarea" :rows="4" placeholder="可选：预置歌词内容（作为 AI 创作的歌词参考）；留空由 AI 自由创作歌词" />
+          <el-input v-model="autoGenForm.lyrics" type="textarea" :rows="4" placeholder="可选：预置歌词内容（歌词不再重新生成，AI 仅改编排：段落结构/行序/重复/断句，文字保持不变）；留空由 AI 自由创作歌词" />
         </el-form-item>
         <el-row :gutter="12">
           <el-col :span="12">
@@ -2112,16 +2112,25 @@ const statusLabel = (status: string) =>
 const statusNameClass = (status: string) =>
   status === 'QUEUED' ? 'song-name-queued' : status === 'GENERATING' ? 'song-name-generating' : ''
 
+/** 批量完成提示文案：单首为「《名称》+动作」，多首为「N 首歌曲动作：《A》《B》等」（名称截断 3 个）——多首同时完成时只弹一条，避免消息堆叠 */
+const formatBatchDone = (action: string, names: any[]) => {
+  const labels = names.map((n) => (n && String(n).trim() ? `《${String(n).trim()}》` : '《未命名》'))
+  if (!labels.length) return action
+  if (labels.length === 1) return `${labels[0]}${action}`
+  const shown = labels.slice(0, 3).join('')
+  return `${labels.length} 首歌曲${action}：${shown}${labels.length > 3 ? ' 等' : ''}`
+}
+
 const pollPendingRecords = async () => {
+  const completed: any[] = []
   await Promise.all([...pendingRecordIds].map(async (id) => {
     try {
       const res: any = await musicHistoryDetail(id)
       const data = res?.data
       if (data && !isPendingStatus(data.status)) {
         pendingRecordIds.delete(id)
-        ElMessage.success(`《${data.name}》生成完成`)
+        completed.push(data)
         handleGeneratedTrack(data)
-        void loadData()
       }
     } catch (e: any) {
       // 仅当记录已不存在时结束（生成失败被清理或用户取消）；网络抖动等临时错误继续轮询
@@ -2132,6 +2141,11 @@ const pollPendingRecords = async () => {
       }
     }
   }))
+  // 同一轮轮询内的完成聚合提示：多首同时完成只弹一条汇总
+  if (completed.length) {
+    ElMessage.success(formatBatchDone('生成完成', completed.map((r) => r.name)))
+    void loadData()
+  }
   if (pendingRecordIds.size === 0) {
     stopPolling()
   }
@@ -2320,6 +2334,19 @@ const stopAlignPolling = (id: string) => {
   }
 }
 
+/** 对齐完成提示聚合缓冲：对齐轮询按曲目各自独立定时器、无自然批次，短窗口（1.5 秒）收集后合并为一条提示——多首同时对齐完成不再堆叠消息 */
+const alignDoneNames: string[] = []
+let alignNotifyTimer: ReturnType<typeof setTimeout> | null = null
+const queueAlignDoneNotify = (name: any) => {
+  alignDoneNames.push(name)
+  if (alignNotifyTimer) return
+  alignNotifyTimer = setTimeout(() => {
+    alignNotifyTimer = null
+    const names = alignDoneNames.splice(0)
+    if (names.length) ElMessage.success(formatBatchDone('歌词时间轴对齐完成', names))
+  }, 1500)
+}
+
 /** 轮询单曲目对齐状态：同步列表行与歌词弹窗状态；终态时停止轮询并提示 */
 const pollAlignStatus = (id: string) => {
   if (alignPollTimers.has(id)) return
@@ -2347,7 +2374,7 @@ const pollAlignStatus = (id: string) => {
     if (data.alignStatus === 'ALIGNED') {
       stopAlignPolling(id)
       musicPlayerStore.invalidateLyrics(id)
-      ElMessage.success('歌词时间轴对齐完成')
+      queueAlignDoneNotify(data.name)
     } else if (data.alignStatus === 'FAILED') {
       stopAlignPolling(id)
       ElMessage.error(`歌词对齐失败：${data.alignError || '未知原因'}`)
@@ -2888,6 +2915,7 @@ onUnmounted(() => {
   // 清理歌词对齐轮询定时器（后台对齐任务不受影响，重新进入页面后恢复轮询）
   alignPollTimers.forEach(timer => window.clearInterval(timer))
   alignPollTimers.clear()
+  if (alignNotifyTimer) clearTimeout(alignNotifyTimer)
 })
 </script>
 

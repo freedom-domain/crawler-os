@@ -25,7 +25,7 @@ public class MusicAutoGenTaskRequest {
     private String instrument;
     /** 音乐风格描述（可选补充细节，AI 创作输入，可空） */
     private String prompt;
-    /** 任务预置歌词内容（可空：空时触发由 AI 创作歌词） */
+    /** 任务预置歌词内容（可空：填写后触发时歌词内容不再重新生成、AI 仅改编排；留空由 AI 创作歌词） */
     private String lyrics;
     /** 时长（秒），空用 AI 推荐时长 */
     private Integer durationSec;

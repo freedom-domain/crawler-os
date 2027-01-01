@@ -2184,7 +2184,7 @@ public class RagService {
         return generateMusicAssistAll(name, theme, mood, instrument, style, prompt, lyrics, chatModelId, true);
     }
 
-    /** 一键生成变体：withLyrics=false 本次不创作歌词（自动生成任务的歌词走单独歌词生成逻辑，避免重复创作）。 */
+    /** 一键生成变体：withLyrics=false 本次不创作歌词（自动生成任务的预置歌词走 generateMusicAssistText 仅改编排，避免重复创作）。 */
     public MusicAssistAllResponse generateMusicAssistAll(String name, String theme, String mood, String instrument, String style, String prompt, String lyrics, Long chatModelId, boolean withLyrics) {
         if (!assistHasText(prompt) && !assistHasText(style) && !assistHasText(theme) && !assistHasText(mood)
                 && !assistHasText(instrument)) {
