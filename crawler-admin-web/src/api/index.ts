@@ -183,7 +183,8 @@ export const musicGenerate = (data: {
   language?: string
   protocolId?: number
 }) => request.post('/ai/music/generate', data, { timeout: 0 })
-export const musicHistoryPage = (params: { page: number; pageSize: number; keyword?: string; style?: string }) =>
+/** 音乐生成历史分页：favorite=true 仅返回已收藏曲目（不传/false 不限制） */
+export const musicHistoryPage = (params: { page: number; pageSize: number; keyword?: string; style?: string; favorite?: boolean }) =>
   request.get('/ai/music/history', { params })
 export const musicHistoryDetail = (id: string) => request.get(`/ai/music/history/${id}`)
 export const musicAssist = (data: {
@@ -222,6 +223,9 @@ export const alignMusicLyrics = (id: string, engine?: string) =>
 export const musicAlignDefaultEngine = () => request.get('/ai/music/align-default-engine')
 export const renameMusicHistory = (id: string, name: string) =>
   request.put(`/ai/music/history/${id}/name`, { name })
+/** 收藏/取消收藏曲目：已收藏的曲目禁止删除（单条/批量删除均被后端拦截，需先取消收藏） */
+export const setMusicHistoryFavorite = (id: string, favorite: boolean) =>
+  request.put(`/ai/music/history/${id}/favorite`, null, { params: { favorite } })
 export const updateMusicHistory = (id: string, data: {
   name: string
   theme?: string

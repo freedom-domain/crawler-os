@@ -39,6 +39,8 @@ public class MusicGenerationResponse {
     private String status;
     /** 生成方式：MANUAL=手动生成，TASK=自动生成任务（定时触发/立即运行） */
     private String genSource;
+    /** 收藏标记：1=已收藏（禁止删除），0=未收藏 */
+    private Integer isFavorite;
     private String audioFormat;
     private Long audioSize;
     private Integer sampleRate;

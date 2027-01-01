@@ -335,12 +335,14 @@ public class MusicGenerationService {
         }
     }
 
-    /** 分页查询当前用户的生成历史，按 ID 倒序；keyword 匹配风格描述。 */
-    public IPage<MusicGenerationResponse> page(Long userId, long current, long size, String keyword, String style) {
+    /** 分页查询当前用户的生成历史，按 ID 倒序；keyword 匹配风格描述；favorite=true 仅返回已收藏曲目（不传/false 不限制）。 */
+    public IPage<MusicGenerationResponse> page(Long userId, long current, long size, String keyword, String style, Boolean favorite) {
         String kw = keyword == null ? "" : keyword.trim();
         String styleValue = style == null ? "" : style.trim();
         LambdaQueryWrapper<AiMusicGeneration> query = new LambdaQueryWrapper<AiMusicGeneration>()
                 .eq(AiMusicGeneration::getUserId, userId)
+                // 收藏筛选：仅 favorite=true 时生效（收藏为记录级全局标记，见 setFavorite）
+                .eq(Boolean.TRUE.equals(favorite), AiMusicGeneration::getIsFavorite, 1)
                 // 风格下拉筛选：精确匹配（下拉值来自风格枚举；无风格的存量记录不匹配任何选项）
                 .eq(StringUtils.hasText(styleValue), AiMusicGeneration::getStyle, styleValue)
                 // 关键字模糊匹配名称/风格/风格描述任一字段（OR 分组，避免与其他条件混淆优先级）
@@ -479,12 +481,15 @@ public class MusicGenerationService {
         }
     }
 
-    /** 删除生成记录；仅记录所有者或管理员可删除，MinIO 音频尽力删除，
-     *  歌词 .txt 对象仅存量旧记录可能残留（新记录歌词只存数据库），一并尽力清理。 */
+    /** 删除生成记录；仅记录所有者或管理员可删除，已收藏的曲目禁止删除（需先取消收藏）；
+     *  MinIO 音频尽力删除，歌词 .txt 对象仅存量旧记录可能残留（新记录歌词只存数据库），一并尽力清理。 */
     public void delete(Long id, Long userId, boolean admin) {
         AiMusicGeneration record = requireRecord(id);
         if (!admin && !Objects.equals(record.getUserId(), userId)) {
             throw new BizException("无权删除该生成记录");
+        }
+        if (isFavorited(record)) {
+            throw new BizException("该曲目已收藏，不能删除，请先取消收藏");
         }
         generationMapper.deleteById(record.getId());
         // 删除同时取消在途生成任务：排队中的任务不再执行，执行中的任务被中断，避免删除后继续合成浪费资源
@@ -496,9 +501,9 @@ public class MusicGenerationService {
     }
 
     /**
-     * 批量删除生成记录：先逐条预校验存在性与所有者/管理员权限（任一不通过则整批失败，
-     * 避免部分删除的中间状态），再逐条删除记录与 MinIO 音频对象（尽力删除；歌词 .txt 对象仅存量旧记录可能残留）。
-     * 返回实际删除的记录数。
+     * 批量删除生成记录：先逐条预校验存在性、所有者/管理员权限与收藏状态（任一不通过则整批失败，
+     * 避免部分删除的中间状态；已收藏的曲目禁止删除），再逐条删除记录与 MinIO 音频对象
+     * （尽力删除；歌词 .txt 对象仅存量旧记录可能残留）。返回实际删除的记录数。
      */
     public int batchDelete(List<Long> ids, Long userId, boolean admin) {
         if (ids == null || ids.isEmpty()) {
@@ -509,13 +514,24 @@ public class MusicGenerationService {
         }
         List<AiMusicGeneration> records = new ArrayList<>();
         Set<Long> seen = new LinkedHashSet<>();
+        List<String> favoritedNames = new ArrayList<>();
         for (Long id : ids) {
             if (id == null || !seen.add(id)) continue;
             AiMusicGeneration record = requireRecord(id);
             if (!admin && !Objects.equals(record.getUserId(), userId)) {
                 throw new BizException("无权删除该生成记录");
             }
+            if (isFavorited(record)) {
+                favoritedNames.add(StringUtils.hasText(record.getName()) ? record.getName() : "曲目 #" + record.getId());
+                continue;
+            }
             records.add(record);
+        }
+        if (!favoritedNames.isEmpty()) {
+            String names = favoritedNames.size() > 5
+                    ? String.join("、", favoritedNames.subList(0, 5)) + " 等 " + favoritedNames.size() + " 首"
+                    : String.join("、", favoritedNames);
+            throw new BizException("已收藏的曲目不能删除，请先取消收藏：" + names);
         }
         for (AiMusicGeneration record : records) {
             generationMapper.deleteById(record.getId());
@@ -580,6 +596,25 @@ public class MusicGenerationService {
         record.setUpdateTime(LocalDateTime.now());
         generationMapper.updateById(record);
         return trimmed;
+    }
+
+    /**
+     * 收藏/取消收藏曲目：仅记录所有者或管理员可操作。收藏为记录级标记（非按用户），
+     * 收藏后的曲目禁止删除（单条/批量删除均拦截，需先取消收藏）；列表 favorite=true 按此筛选。
+     * 生成中的记录暂不支持收藏（与编辑拦截一致，且避免与启动清理残留排队/生成中记录冲突）。
+     */
+    public MusicGenerationResponse setFavorite(Long id, Long userId, boolean admin, boolean favorite) {
+        AiMusicGeneration record = requireRecord(id);
+        if (!admin && !Objects.equals(record.getUserId(), userId)) {
+            throw new BizException("无权操作该生成记录");
+        }
+        if (STATUS_QUEUED.equals(record.getStatus()) || STATUS_GENERATING.equals(record.getStatus())) {
+            throw new BizException("生成中的记录暂不支持收藏，请等待生成完成");
+        }
+        record.setIsFavorite(favorite ? 1 : 0);
+        record.setUpdateTime(LocalDateTime.now());
+        generationMapper.updateById(record);
+        return toResponse(record);
     }
 
     /**
@@ -1048,6 +1083,11 @@ public class MusicGenerationService {
         return record;
     }
 
+    /** 收藏标记判断（NULL 视为未收藏，兼容迁移前存量记录） */
+    private static boolean isFavorited(AiMusicGeneration record) {
+        return record.getIsFavorite() != null && record.getIsFavorite() == 1;
+    }
+
     private MusicGenerationResponse toResponse(AiMusicGeneration record) {
         return toResponse(record, resolveModelName(record));
     }
@@ -1083,6 +1123,7 @@ public class MusicGenerationService {
         response.setLanguage(record.getLanguage());
         response.setStatus(record.getStatus());
         response.setGenSource(record.getGenSource());
+        response.setIsFavorite(record.getIsFavorite() == null ? 0 : record.getIsFavorite());
         response.setAudioFormat(record.getAudioFormat());
         response.setAudioSize(record.getAudioSize());
         response.setSampleRate(record.getSampleRate());

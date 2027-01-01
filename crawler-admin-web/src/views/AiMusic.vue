@@ -55,6 +55,8 @@
               <el-option v-for="s in group.styles" :key="s" :label="s" :value="s" />
             </el-option-group>
           </el-select>
+          <!-- 收藏筛选：仅看已收藏曲目（收藏的曲目禁止删除） -->
+          <el-checkbox v-model="favoriteOnly" @change="search">仅看收藏</el-checkbox>
         </div>
         <div>
           <el-button type="danger" plain :disabled="!selectedRows.length" @click="handleBatchDelete">
@@ -73,10 +75,10 @@
           </template>
           <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip resizable>
             <template #default="{ row }">
-              <span class="song-name-cell">{{ row.name }}</span>
-              <el-tag v-if="isPendingStatus(row.status)" size="small" :type="row.status === 'QUEUED' ? 'info' : 'warning'">
-                {{ row.status === 'QUEUED' ? '排队中' : '生成中' }}
-              </el-tag>
+              <span class="song-name-cell" :class="statusNameClass(row.status)">{{ row.name }}</span>
+              <el-tooltip v-if="row.isFavorite" content="已收藏（不能删除）" placement="top">
+                <el-icon class="row-favorite-star"><StarFilled /></el-icon>
+              </el-tooltip>
             </template>
           </el-table-column>
           <el-table-column label="主题/情绪/风格" min-width="160" show-overflow-tooltip resizable>
@@ -108,9 +110,11 @@
           <el-table-column prop="audioSize" label="大小" width="110" align="center" resizable>
             <template #default="{ row }">{{ isPendingStatus(row.status) ? '—' : formatSize(row.audioSize) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="150" fixed="right" align="center" resizable>
+          <el-table-column label="操作" width="180" fixed="right" align="center" resizable>
             <template #default="{ row }">
               <el-button link type="primary" size="small" :icon="VideoPlay" title="播放" :disabled="isPendingStatus(row.status)" @click="playRecord(row)" />
+              <el-button link size="small" :icon="row.isFavorite ? StarFilled : Star" class="row-favorite-btn"
+                :class="{ 'is-active': !!row.isFavorite }" :title="row.isFavorite ? '取消收藏' : '收藏'" @click="toggleFavorite(row)" />
               <el-button link type="primary" size="small" :icon="Document" title="详情" @click="openDetail(row)" />
               <el-button link type="primary" size="small" :icon="Refresh" title="再次生成" @click="regenerate(row)" />
               <el-dropdown trigger="click" popper-class="music-row-operation-menu"
@@ -156,11 +160,16 @@
         <div class="track-detail-top">
           <div class="track-detail-title">
             <span class="track-detail-name">{{ detailRecord.name || `曲目 #${detailRecord.id}` }}</span>
-            <el-tag v-if="detailRecord.status === 'QUEUED'" size="small" type="info">排队中</el-tag>
-            <el-tag v-else-if="detailRecord.status === 'GENERATING'" size="small" type="warning">生成中</el-tag>
-            <el-tag v-else size="small" type="success">已完成</el-tag>
+            <el-tag size="small" :type="statusTagType(detailRecord.status)">{{ statusLabel(detailRecord.status) }}</el-tag>
           </div>
           <div class="track-detail-actions">
+            <el-button
+              :icon="detailRecord.isFavorite ? StarFilled : Star"
+              :type="detailRecord.isFavorite ? 'warning' : 'default'"
+              @click="toggleFavorite(detailRecord)"
+            >
+              {{ detailRecord.isFavorite ? '取消收藏' : '收藏' }}
+            </el-button>
             <el-button
               :icon="Edit"
               :disabled="isPendingStatus(detailRecord.status)"
@@ -179,8 +188,11 @@
           </div>
         </div>
 
-        <!-- 分区内容分 tab 展示：歌词 / 风格描述 / 信息（含音频与生成参数），避免长内容堆叠撑高抽屉 -->
+        <!-- 分区内容分 tab 展示：风格描述 / 歌词 / 信息（含音频与生成参数），避免长内容堆叠撑高抽屉 -->
         <el-tabs v-model="detailTab" class="track-detail-tabs">
+          <el-tab-pane label="风格描述" name="prompt">
+            <div class="run-detail-text-body">{{ detailRecord.prompt || '—' }}</div>
+          </el-tab-pane>
           <el-tab-pane label="歌词" name="lyrics">
             <!-- 歌词操作行：对齐视图切换（仅已对齐曲目）+ 复制/下载歌词（歌词预览抽屉入口移除后功能并入此处） -->
             <div class="lyrics-toolbar">
@@ -218,9 +230,6 @@
               </div>
             </div>
             <pre v-else class="run-detail-lyrics">{{ detailRecord.lyrics || '（纯音乐）' }}</pre>
-          </el-tab-pane>
-          <el-tab-pane label="风格描述" name="prompt">
-            <div class="run-detail-text-body">{{ detailRecord.prompt || '—' }}</div>
           </el-tab-pane>
           <el-tab-pane label="信息" name="info">
             <div class="run-detail-grid">
@@ -1198,7 +1207,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
-import { Close, CopyDocument, Delete, DocumentCopy, Download, Document, Edit, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search, Setting, Timer, VideoPlay } from '@element-plus/icons-vue'
+import { Close, CopyDocument, Delete, DocumentCopy, Download, Document, Edit, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search, Setting, Star, StarFilled, Timer, VideoPlay } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   alignMusicLyrics,
@@ -1221,6 +1230,7 @@ import {
   musicHistoryPage,
   renameMusicHistory,
   runMusicAutoGenTaskNow,
+  setMusicHistoryFavorite,
   toggleMusicAutoGenTask,
   updateMusicHistory,
   updateMusicAutoGenTask
@@ -1358,6 +1368,8 @@ const total = ref(0)
 const keyword = ref('')
 /** 风格精确筛选（下拉选择，选项与生成表单风格枚举一致；与关键字模糊搜索 AND 组合） */
 const styleFilter = ref('')
+/** 收藏筛选：勾选后仅返回已收藏曲目（与关键字/风格筛选 AND 组合；收藏的曲目禁止删除） */
+const favoriteOnly = ref(false)
 /** 已知最大生成记录 ID：新增轮询据此发现新增歌曲（如后端自动生成任务产出）；只增不减 */
 const lastSeenMaxId = ref(0)
 /** 新增轮询基线是否已建立：首次成功拉取最新记录时只建基线不提示，避免初始列表加载失败时把存量记录全当新增 */
@@ -1387,7 +1399,8 @@ const loadData = async () => {
       page: page.value,
       pageSize: size.value,
       keyword: keyword.value.trim() || undefined,
-      style: styleFilter.value || undefined
+      style: styleFilter.value || undefined,
+      favorite: favoriteOnly.value || undefined
     })
     const result = res.data
     list.value = result?.records || []
@@ -1409,6 +1422,7 @@ const search = () => {
 const resetFilters = () => {
   keyword.value = ''
   styleFilter.value = ''
+  favoriteOnly.value = false
   search()
 }
 
@@ -1628,8 +1642,8 @@ const parseTimelineJson = (raw: string) => {
 
 const detailDialogVisible = ref(false)
 const detailRecord = ref<any>(null)
-/** 曲目详情抽屉当前 tab（歌词/风格描述/信息，信息含音频与生成参数），每次打开重置回歌词 */
-const detailTab = ref('lyrics')
+/** 曲目详情抽屉当前 tab（风格描述/歌词/信息，信息含音频与生成参数），每次打开重置回风格描述 */
+const detailTab = ref('prompt')
 
 /** 详情歌词 tab 的对齐时间轴视图状态（与原歌词预览抽屉同一套展示、状态独立互不干扰） */
 const detailTimeline = ref<any>(null)
@@ -1638,10 +1652,10 @@ const detailViewMode = ref<'aligned' | 'raw'>('aligned')
 const detailMatchedCount = computed(() =>
   (detailTimeline.value?.lines || []).filter((line: any) => line.matched).length)
 
-/** 打开详情抽屉：默认歌词 tab；已对齐曲目加载对齐时间轴（优先行内自带，列表接口不携带时间轴时请求详情接口） */
+/** 打开详情抽屉：默认风格描述 tab；已对齐曲目加载对齐时间轴（优先行内自带，列表接口不携带时间轴时请求详情接口） */
 const applyDetailRecord = async (record: any) => {
   detailRecord.value = record
-  detailTab.value = 'lyrics'
+  detailTab.value = 'prompt'
   detailViewMode.value = 'aligned'
   detailTimeline.value = null
   detailDialogVisible.value = true
@@ -2028,6 +2042,16 @@ const stopPolling = () => {
 /** 是否待完成状态（排队中/生成中）：此类记录不可播放/下载，需轮询跟踪直至完成 */
 const isPendingStatus = (status: string) => status === 'QUEUED' || status === 'GENERATING'
 
+/** 状态标签类型与文案（列表状态列与详情抽屉共用口径，颜色区分状态）：QUEUED=灰、GENERATING=橙、COMPLETED=绿 */
+const statusTagType = (status: string): 'info' | 'warning' | 'success' =>
+  status === 'QUEUED' ? 'info' : status === 'GENERATING' ? 'warning' : 'success'
+const statusLabel = (status: string) =>
+  status === 'QUEUED' ? '排队中' : status === 'GENERATING' ? '生成中' : '已完成'
+
+/** 列表歌名按状态着色（不设状态列，标题颜色区分）：QUEUED=灰、GENERATING=橙、COMPLETED=主题色（不加修饰类） */
+const statusNameClass = (status: string) =>
+  status === 'QUEUED' ? 'song-name-queued' : status === 'GENERATING' ? 'song-name-generating' : ''
+
 const pollPendingRecords = async () => {
   await Promise.all([...pendingRecordIds].map(async (id) => {
     try {
@@ -2120,7 +2144,29 @@ const checkNewRecords = async () => {
   }
 }
 
+/** 收藏/取消收藏：同步列表行与详情抽屉状态；收藏筛选开启时取消收藏后该曲不再匹配筛选，刷新列表 */
+const toggleFavorite = async (record: any) => {
+  const next = !record.isFavorite
+  try {
+    const res: any = await setMusicHistoryFavorite(record.id, next)
+    const isFavorite = Number(res?.data?.isFavorite ?? (next ? 1 : 0))
+    record.isFavorite = isFavorite
+    if (detailRecord.value && String(detailRecord.value.id) === String(record.id)) {
+      detailRecord.value.isFavorite = isFavorite
+    }
+    ElMessage.success(isFavorite ? '已收藏，该曲目不能删除' : '已取消收藏')
+    if (!isFavorite && favoriteOnly.value) await loadData()
+  } catch {
+    // 请求拦截器已提示错误
+  }
+}
+
 const removeRecord = async (record: any) => {
+  // 收藏拦截（后端同样拦截并返回明确原因）：已收藏的曲目禁止删除
+  if (record.isFavorite) {
+    ElMessage.warning('该曲目已收藏，不能删除，请先取消收藏')
+    return
+  }
   const ok = await confirm(
     `确定删除歌曲「${record.name || `曲目 #${record.id}`}」（${formatDateTime(record.createTime)}）吗？对应音频文件也会删除。`,
     { danger: true }
@@ -2817,8 +2863,23 @@ onUnmounted(() => {
   font-size: 16px;
   color: var(--el-color-primary);
 }
-/* 名称与排队中/生成中状态标签之间留出间距，避免挤在一起 */
-.song-name-cell + .el-tag { margin-left: 8px; }
+/* 歌名状态颜色（不设状态列，标题颜色区分）：排队中=灰、生成中=橙；已完成保持主题色 */
+.song-name-cell.song-name-queued { color: var(--el-text-color-secondary); }
+.song-name-cell.song-name-generating { color: var(--el-color-warning); }
+/* 收藏星标：列表歌名旁已收藏标记与操作列收藏按钮（未收藏灰、已收藏金色） */
+.row-favorite-star {
+  color: #f7ba2a;
+  margin: 0 4px;
+  vertical-align: -2px;
+}
+
+.row-favorite-btn {
+  color: var(--el-text-color-secondary);
+}
+
+.row-favorite-btn.is-active {
+  color: #f7ba2a;
+}
 
 /* 对齐时间轴区域（详情歌词 tab）：纵向 flex 承载统计行 + 逐行列表 */
 .lyrics-align-body {

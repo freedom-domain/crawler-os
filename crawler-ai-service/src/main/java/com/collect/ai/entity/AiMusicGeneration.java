@@ -43,6 +43,8 @@ public class AiMusicGeneration {
     private String status;
     /** 生成方式：MANUAL=手动生成（生成表单/再次生成），TASK=自动生成任务（定时触发/立即运行） */
     private String genSource;
+    /** 收藏标记：1=已收藏（禁止删除，需先取消收藏），0=未收藏（NULL 视为未收藏，兼容存量记录） */
+    private Integer isFavorite;
     private String audioBucket;
     private String audioObject;
     /** 歌词 .txt 的 MinIO 对象路径（存量旧字段：新记录歌词只存数据库 lyrics 字段，不再上传 MinIO；仅删除存量记录时清理该对象） */

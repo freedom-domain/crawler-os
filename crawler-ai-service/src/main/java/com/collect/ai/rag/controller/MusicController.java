@@ -73,15 +73,16 @@ public class MusicController {
         return R.ok(musicGenerationService.generate(LoginUtils.getUserId(), request));
     }
 
-    @Operation(summary = "分页查询音乐生成历史")
+    @Operation(summary = "分页查询音乐生成历史（favorite=true 仅返回已收藏曲目）")
     @GetMapping("/history")
     public R<IPage<MusicGenerationResponse>> history(
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "15") long pageSize,
             @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) String style) {
+            @RequestParam(required = false) String style,
+            @RequestParam(required = false) Boolean favorite) {
         requireMusicPermission();
-        return R.ok(musicGenerationService.page(LoginUtils.getUserId(), page, pageSize, keyword, style));
+        return R.ok(musicGenerationService.page(LoginUtils.getUserId(), page, pageSize, keyword, style, favorite));
     }
 
     @Operation(summary = "查询单条生成记录（轮询生成中任务用）")
@@ -170,6 +171,13 @@ public class MusicController {
         requireMusicPermission();
         return R.ok(musicGenerationService.rename(id, LoginUtils.getUserId(), isAdmin(),
                 request == null ? null : request.getName()));
+    }
+
+    @Operation(summary = "收藏/取消收藏曲目：已收藏的曲目禁止删除（单条/批量删除均拦截，需先取消收藏）")
+    @PutMapping("/history/{id}/favorite")
+    public R<MusicGenerationResponse> setFavorite(@PathVariable Long id, @RequestParam boolean favorite) {
+        requireMusicPermission();
+        return R.ok(musicGenerationService.setFavorite(id, LoginUtils.getUserId(), isAdmin(), favorite));
     }
 
     @Operation(summary = "编辑生成记录信息（名称/主题/情绪/风格/风格描述/歌词，不重新生成音频）")
