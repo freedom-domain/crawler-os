@@ -45,10 +45,22 @@
           <div class="table-scroll-wrapper model-table-scroll">
             <el-table :data="models" empty-text="暂无向量模型" stripe resizable border>
               <el-table-column prop="name" label="配置名称" min-width="240" show-overflow-tooltip resizable />
-              <el-table-column label="供应商" min-width="170" show-overflow-tooltip resizable>
-                <template #default="{ row }">{{ row.providerName || '未绑定供应商' }}</template>
+              <el-table-column label="供应商 / 服务地址" min-width="240">
+                <template #default="{ row }">
+                  <!-- 地址行始终显示当前生效地址：关联供应商时为供应商地址（随供应商同步），未关联时为模型配置内地址 -->
+                  <div class="provider-cell">
+                    <el-tooltip
+                      v-if="!row.providerName"
+                      content="未关联供应商，当前直接使用模型配置内的服务地址"
+                      placement="top"
+                    >
+                      <span class="unlinked-provider">未关联</span>
+                    </el-tooltip>
+                    <span v-else class="provider-cell-name">{{ row.providerName }}</span>
+                    <span class="provider-cell-url" :title="row.embeddingBaseUrl || ''">{{ row.embeddingBaseUrl || '—' }}</span>
+                  </div>
+                </template>
               </el-table-column>
-              <el-table-column prop="embeddingBaseUrl" label="服务地址" min-width="200" show-overflow-tooltip resizable />
               <el-table-column prop="embeddingModel" label="模型名称" min-width="180" show-overflow-tooltip resizable />
               <el-table-column label="API Key" min-width="100" resizable>
                 <template #default="{ row }">
@@ -552,4 +564,8 @@ onMounted(() => {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
 }
+.provider-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.provider-cell-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.provider-cell-url { color: var(--ink-500); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unlinked-provider { color: var(--ink-500); cursor: default; }
 </style>

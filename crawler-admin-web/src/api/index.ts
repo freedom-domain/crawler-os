@@ -215,9 +215,11 @@ export const musicHistoryAudio = (id: string) =>
   request.get(`/ai/music/history/${id}/audio`, { responseType: 'blob', timeout: 0 })
 export const musicHistoryLyrics = (id: string) =>
   request.get(`/ai/music/history/${id}/lyrics`)
-/** whisperX 歌词对齐（异步任务）：提交即返回最新记录（alignStatus=ALIGNING）；完成后轮询详情接口获取 ALIGNED/FAILED */
-export const alignMusicLyrics = (id: string) =>
-  request.post(`/ai/music/history/${id}/align-lyrics`, {})
+/** 歌词对齐（异步任务）：engine 可选（whisperx/stars，本次对齐使用的引擎），不传用接口配置所选引擎；提交即返回最新记录（alignStatus=ALIGNING）；完成后轮询详情接口获取 ALIGNED/FAILED */
+export const alignMusicLyrics = (id: string, engine?: string) =>
+  request.post(`/ai/music/history/${id}/align-lyrics`, {}, engine ? { params: { engine } } : undefined)
+/** 默认对齐引擎：接口配置当前所选的歌词对齐引擎（whisperx/stars），对齐引擎选择弹窗默认值 */
+export const musicAlignDefaultEngine = () => request.get('/ai/music/align-default-engine')
 export const renameMusicHistory = (id: string, name: string) =>
   request.put(`/ai/music/history/${id}/name`, { name })
 export const updateMusicHistory = (id: string, data: {

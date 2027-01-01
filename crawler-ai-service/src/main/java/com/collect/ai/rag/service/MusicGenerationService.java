@@ -36,6 +36,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -48,11 +49,16 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 
 /** 音乐生成：支持 ACE-Step 1.5 异步任务 API（/release_task → /query_result → 音频下载）与旧版 /v1/tasks/run 同步 API 两种接口协议，保存到 MinIO 并记录历史与生成参数。 */
 @Slf4j
@@ -139,6 +145,12 @@ public class MusicGenerationService {
         thread.setDaemon(true);
         return thread;
     });
+
+    /**
+     * 在途生成任务登记：记录 ID → 任务 Future。记录被删除时据此取消任务（cancel(true) 中断执行线程），
+     * 避免删除后线程继续合成浪费资源；任务执行结束（含排队期间被取消/跳过）后从登记移除（见 generate 的 FutureTask finally）。
+     */
+    private final Map<Long, Future<?>> runningGenerations = new ConcurrentHashMap<>();
 
     /** 提交一次音乐生成（手动生成入口：生成表单/再次生成）：生成方式记为 MANUAL。 */
     public MusicGenerationResponse generate(Long userId, MusicGenerateRequest request) {
@@ -247,15 +259,26 @@ public class MusicGenerationService {
         generationMapper.insert(record);
 
         // 提交后台生成任务：请求立即返回「排队中」记录，完成状态由前端轮询历史跟踪，
-        // 避免分钟级生成期间长连接被网关超时切断（504）
-        generateExecutor.submit(() -> runGeneration(record, prompt, lyrics, durationSec, seed, steps,
-                samplerMode, loopDepth, language, profile));
+        // 避免分钟级生成期间长连接被网关超时切断（504）。
+        // 任务先登记到在途表再执行（键为记录 ID），记录被删除时可据此取消/中断；执行结束（含跳过）后移除
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            try {
+                runGeneration(record, prompt, lyrics, durationSec, seed, steps,
+                        samplerMode, loopDepth, language, profile);
+            } finally {
+                runningGenerations.remove(record.getId());
+            }
+            return null;
+        });
+        runningGenerations.put(record.getId(), task);
+        generateExecutor.execute(task);
         return toResponse(record);
     }
 
     /**
      * 后台生成任务：合成音频并写入 MinIO、更新记录为已完成。
-     * 生成/上传失败或任务被取消时清理已上传文件并删除记录，前端轮询发现记录不存在即提示用户。
+     * 生成/上传失败或任务被取消（记录删除触发 cancel 中断）时清理已上传文件并删除记录，
+     * 前端轮询发现记录不存在即提示用户。
      */
     private void runGeneration(AiMusicGeneration record, String prompt, String lyrics, int durationSec, int seed,
                                int steps, String samplerMode, int loopDepth, String language,
@@ -269,22 +292,16 @@ public class MusicGenerationService {
             return;
         }
         String audioObjectName = null;
-        String lyricsObjectName = null;
         try {
             MusicResult music = synthesize(prompt, lyrics, durationSec, seed, steps, samplerMode, loopDepth, language, profile);
-            // 音频与歌词共用同一 UUID：music/<uuid>.<扩展名> 与 music/<uuid>.txt（无歌词时不生成歌词文件）；
-            // 扩展名跟随服务返回的音频格式（ACE-Step 1.5 为 mp3，旧协议为 wav）
+            // 音频保存到 music/<uuid>.<扩展名>，扩展名跟随服务返回的音频格式（ACE-Step 1.5 为 mp3，旧协议为 wav）；
+            // 歌词只保存到数据库记录 lyrics 字段，不再上传 MinIO .txt（歌词读取一律走数据库）
             String baseName = UUID.randomUUID().toString().replace("-", "");
             String audioExtension = "mp3".equalsIgnoreCase(music.format()) ? ".mp3" : ".wav";
             audioObjectName = "music/" + baseName + audioExtension;
-            lyricsObjectName = StringUtils.hasText(lyrics) ? "music/" + baseName + ".txt" : null;
             uploadAudio(music.bytes(), audioObjectName, music.format());
-            if (lyricsObjectName != null) {
-                uploadLyricsText(lyrics, lyricsObjectName);
-            }
             record.setAudioBucket(musicBucket);
             record.setAudioObject(audioObjectName);
-            record.setLyricsObject(lyricsObjectName);
             record.setAudioFormat(music.format());
             record.setAudioSize((long) music.bytes().length);
             record.setSampleRate(music.sampleRate());
@@ -296,7 +313,6 @@ public class MusicGenerationService {
                 // 记录在生成期间被用户删除（即取消任务）：清理已上传文件，丢弃生成结果
                 log.warn("生成记录 {} 在生成期间被删除，丢弃生成结果", record.getId());
                 removeObjectQuietly(musicBucket, audioObjectName);
-                removeObjectQuietly(musicBucket, lyricsObjectName);
             } else {
                 // 生成完成：自动提交一次歌词对齐（异步；无歌词/服务未配置等条件不满足时静默跳过）
                 lyricsAlignService.autoAlignAfterGeneration(record.getId());
@@ -306,9 +322,6 @@ public class MusicGenerationService {
             log.warn("音乐生成失败: id={}, 原因={}", record.getId(), e.getMessage());
             if (audioObjectName != null) {
                 removeObjectQuietly(musicBucket, audioObjectName);
-            }
-            if (lyricsObjectName != null) {
-                removeObjectQuietly(musicBucket, lyricsObjectName);
             }
             generationMapper.deleteById(record.getId());
         }
@@ -450,13 +463,16 @@ public class MusicGenerationService {
         }
     }
 
-    /** 删除生成记录；仅记录所有者或管理员可删除，MinIO 音频与歌词尽力删除。 */
+    /** 删除生成记录；仅记录所有者或管理员可删除，MinIO 音频尽力删除，
+     *  歌词 .txt 对象仅存量旧记录可能残留（新记录歌词只存数据库），一并尽力清理。 */
     public void delete(Long id, Long userId, boolean admin) {
         AiMusicGeneration record = requireRecord(id);
         if (!admin && !Objects.equals(record.getUserId(), userId)) {
             throw new BizException("无权删除该生成记录");
         }
         generationMapper.deleteById(record.getId());
+        // 删除同时取消在途生成任务：排队中的任务不再执行，执行中的任务被中断，避免删除后继续合成浪费资源
+        cancelRunningGeneration(record.getId());
         removeObjectQuietly(record.getAudioBucket(), record.getAudioObject());
         if (StringUtils.hasText(record.getLyricsObject())) {
             removeObjectQuietly(record.getAudioBucket(), record.getLyricsObject());
@@ -465,7 +481,7 @@ public class MusicGenerationService {
 
     /**
      * 批量删除生成记录：先逐条预校验存在性与所有者/管理员权限（任一不通过则整批失败，
-     * 避免部分删除的中间状态），再逐条删除记录与 MinIO 音频/歌词对象（尽力删除）。
+     * 避免部分删除的中间状态），再逐条删除记录与 MinIO 音频对象（尽力删除；歌词 .txt 对象仅存量旧记录可能残留）。
      * 返回实际删除的记录数。
      */
     public int batchDelete(List<Long> ids, Long userId, boolean admin) {
@@ -487,12 +503,48 @@ public class MusicGenerationService {
         }
         for (AiMusicGeneration record : records) {
             generationMapper.deleteById(record.getId());
+            // 删除同时取消在途生成任务（与单条删除一致）
+            cancelRunningGeneration(record.getId());
             removeObjectQuietly(record.getAudioBucket(), record.getAudioObject());
             if (StringUtils.hasText(record.getLyricsObject())) {
                 removeObjectQuietly(record.getAudioBucket(), record.getLyricsObject());
             }
         }
         return records.size();
+    }
+
+    /**
+     * 取消在途生成任务（记录删除时调用）：仍排队中的任务直接取消不再执行；
+     * 执行中的任务中断工作线程，可中断的等待点（轮询 sleep / HTTP 响应等待）抛出「音乐生成被中断」，
+     * 由 runGeneration 的失败路径清理已上传文件（记录已删除，重复删除为无操作）。
+     */
+    private void cancelRunningGeneration(Long recordId) {
+        Future<?> future = runningGenerations.remove(recordId);
+        if (future != null && !future.isDone()) {
+            future.cancel(true);
+            log.info("生成任务已取消（记录被删除）: recordId={}", recordId);
+        }
+    }
+
+    /**
+     * 发送 HTTP 请求并阻塞等待响应（可中断等待）：sendAsync().get() 响应线程中断，
+     * 供「删除记录 → 取消生成任务」中断在途请求；同步 send 不响应中断。
+     * ExecutionException 解包还原原始异常（IOException/RuntimeException），保持各调用点既有异常分支语义不变。
+     */
+    private <T> HttpResponse<T> sendInterruptible(HttpRequest request, HttpResponse.BodyHandler<T> handler)
+            throws IOException, InterruptedException {
+        try {
+            return HTTP_CLIENT.sendAsync(request, handler).get();
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof IOException ioException) {
+                throw ioException;
+            }
+            if (cause instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            throw new IOException(cause);
+        }
     }
 
     /** 重命名生成记录；仅记录所有者或管理员可操作。 */
@@ -634,7 +686,7 @@ public class MusicGenerationService {
         long startNanos = System.nanoTime();
         try {
             HttpResponse<String> response =
-                    HTTP_CLIENT.send(requestBuilder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                    sendInterruptible(requestBuilder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             String responseBody = response.body() == null ? "" : response.body();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 String detail = extractErrorMessage(responseBody);
@@ -824,7 +876,7 @@ public class MusicGenerationService {
             requestBuilder.header("Authorization", "Bearer " + profile.apiKey().trim());
         }
         try {
-            HttpResponse<byte[]> response = HTTP_CLIENT.send(requestBuilder.build(),
+            HttpResponse<byte[]> response = sendInterruptible(requestBuilder.build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new BizException("音频下载失败，目标 " + uri + "，服务返回 HTTP " + response.statusCode());
@@ -858,7 +910,7 @@ public class MusicGenerationService {
             requestBuilder.header("Authorization", "Bearer " + profile.apiKey().trim());
         }
         try {
-            HttpResponse<String> response = HTTP_CLIENT.send(requestBuilder.build(),
+            HttpResponse<String> response = sendInterruptible(requestBuilder.build(),
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             String responseBody = response.body() == null ? "" : response.body();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
@@ -956,20 +1008,6 @@ public class MusicGenerationService {
                     .build());
         } catch (Exception e) {
             throw new BizException("保存生成音频失败: " + e.getMessage());
-        }
-    }
-
-    /** 歌词随音频一同保存到 MinIO（同 UUID 的 .txt 文件），UTF-8 纯文本。 */
-    private void uploadLyricsText(String lyrics, String objectName) {
-        try {
-            byte[] bytes = lyrics.getBytes(StandardCharsets.UTF_8);
-            minioClient.putObject(PutObjectArgs.builder()
-                    .bucket(musicBucket).object(objectName)
-                    .stream(new ByteArrayInputStream(bytes), bytes.length, -1)
-                    .contentType("text/plain; charset=utf-8")
-                    .build());
-        } catch (Exception e) {
-            throw new BizException("保存歌词文件失败: " + e.getMessage());
         }
     }
 

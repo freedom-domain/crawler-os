@@ -71,6 +71,8 @@ app:
       api-key: ${ACE_MUSIC_API_KEY:}
       # 自动生成任务最大排队数：「排队中/生成中」记录数达到该值时，定时任务本轮等待、不触发新生成（避免单线程生成队列积压）；<=0 表示不限制
       auto-gen-max-queue: ${AUTO_GEN_MAX_QUEUE:5}
+      # 歌词对齐引擎：whisperx=whisperX 转写匹配（默认）、stars=STARS 歌声强制对齐（app.ai.stars）
+      align-engine: ${AI_MUSIC_ALIGN_ENGINE:whisperx}
     # whisperX 歌词对齐服务：对生成音频与歌词做对齐，产出行级/词级时间戳（歌词对齐功能）；
     # base-url 为空时功能不可用；CPU 转写+对齐耗时较长，超时默认 10 分钟
     whisperx:
@@ -78,6 +80,15 @@ app:
       api-key: ${WHISPERX_API_KEY:}
       language: ${WHISPERX_LANGUAGE:}
       timeout-seconds: ${WHISPERX_TIMEOUT_SECONDS:600}
+    # STARS 歌声对齐服务：对生成音频与已知歌词做强制对齐（whisperX 转写匹配的替代引擎，歌声对齐精度更高）；
+    # STARS 只接受其容器内 /mnt 或 /data 下的音频路径：音频由后端从 MinIO 下载写入 music-dir（与 STARS 容器共享挂载，
+    # 见 docker-compose crawler-ai-service volumes），wav_fn 传 remote-music-dir 下的对应路径；base-url 为空时引擎不可用
+    stars:
+      base-url: ${STARS_BASE_URL:http://192.168.31.2:8904}
+      model: ${STARS_MODEL:chinese}
+      timeout-seconds: ${STARS_TIMEOUT_SECONDS:1200}
+      music-dir: ${STARS_MUSIC_DIR:/mnt/local/docker/stars/music}
+      remote-music-dir: ${STARS_REMOTE_MUSIC_DIR:/data/music}
     # 检索决策层：Query 意图识别 → 召回策略选择（混合检索/语义改写/精确召回）→ 动态 TopK → 相关性门控
     retrieval:
       # enabled=false 时退回固定混合召回（向量 + 关键词 + 语义改写，召回池不随意图放大）

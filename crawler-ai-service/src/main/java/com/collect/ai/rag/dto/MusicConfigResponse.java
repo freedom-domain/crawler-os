@@ -19,5 +19,17 @@ public class MusicConfigResponse {
     private String whisperxLanguage;
     /** whisperX 对齐请求超时秒数（生效值） */
     private Integer whisperxTimeoutSeconds;
+    /** 歌词对齐引擎（生效值：whisperx / stars） */
+    private String alignEngine;
+    /** STARS 对齐服务地址（生效值；空字符串表示功能停用） */
+    private String starsBaseUrl;
+    /** STARS 模型（生效值：chinese / bilingual） */
+    private String starsModel;
+    /** STARS 对齐请求超时秒数（生效值） */
+    private Integer starsTimeoutSeconds;
+    /** 后端写对齐音频的目录（生效值；与 STARS 容器共享挂载） */
+    private String starsMusicDir;
+    /** STARS 容器内可见的音频目录路径（生效值） */
+    private String starsRemoteMusicDir;
     private LocalDateTime updateTime;
 }

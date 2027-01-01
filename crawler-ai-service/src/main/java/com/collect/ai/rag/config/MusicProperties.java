@@ -46,4 +46,6 @@ public class MusicProperties {
     private String defaultLanguage = "auto";
     /** 自动生成任务最大排队数：「排队中/生成中」记录数达到该值时，定时任务本轮等待、不触发新生成（避免单线程生成队列积压）；≤0 表示不限制 */
     private int autoGenMaxQueue = 5;
+    /** 歌词对齐引擎：whisperx=whisperX 转写匹配（默认）、stars=STARS 歌声强制对齐（见 StarsProperties） */
+    private String alignEngine = "whisperx";
 }

@@ -34,17 +34,8 @@
       </div>
       <div class="fs-sub">
         <template v-if="track">
-          <!-- 创作信息键值分明：标签小字次级色、值常规色突出，风格为主项值加粗；旧记录回退为时长/时间/格式 -->
-          <template v-if="track.theme || track.mood || track.style">
-            <span v-if="track.style" class="sub-style"><span class="sub-label">风格</span><span class="sub-value">{{ track.style }}</span></span>
-            <span v-if="track.theme"><span class="sub-label">主题</span><span class="sub-value">{{ track.theme }}</span></span>
-            <span v-if="track.mood"><span class="sub-label">情绪</span><span class="sub-value">{{ track.mood }}</span></span>
-          </template>
-          <template v-else>
-            <span v-if="track.durationSec"><span class="sub-label">时长</span><span class="sub-value">{{ track.durationSec }} 秒</span></span>
-            <span v-if="track.createTime">{{ formatDateTime(track.createTime) }}</span>
-            <span v-if="!loading && !error"><span class="sub-label">格式</span><span class="sub-value">{{ String(track.audioFormat || 'wav').toUpperCase() }}</span></span>
-          </template>
+          <!-- 歌曲信息只显示值，用 / 隔开（风格/主题/情绪；旧记录回退为时长/时间/格式） -->
+          <span v-if="trackSubText">{{ trackSubText }}</span>
         </template>
         <span v-else>{{ playlist.length ? `共 ${playlist.length} 首，点击播放从列表首曲开始` : '暂无曲目' }}</span>
         <span v-if="remotePlaying" class="remote-hint">正在其他窗口播放</span>
@@ -248,17 +239,8 @@
       </div>
       <div class="player-sub">
         <template v-if="track">
-          <!-- 创作信息键值分明：标签小字次级色、值常规色突出，风格为主项值加粗；旧记录回退为时长/时间/格式 -->
-          <template v-if="track.theme || track.mood || track.style">
-            <span v-if="track.style" class="sub-style"><span class="sub-label">风格</span><span class="sub-value">{{ track.style }}</span></span>
-            <span v-if="track.theme"><span class="sub-label">主题</span><span class="sub-value">{{ track.theme }}</span></span>
-            <span v-if="track.mood"><span class="sub-label">情绪</span><span class="sub-value">{{ track.mood }}</span></span>
-          </template>
-          <template v-else>
-            <span v-if="track.durationSec"><span class="sub-label">时长</span><span class="sub-value">{{ track.durationSec }} 秒</span></span>
-            <span v-if="track.createTime">{{ formatDateTime(track.createTime) }}</span>
-            <span v-if="!loading && !error"><span class="sub-label">格式</span><span class="sub-value">{{ String(track.audioFormat || 'wav').toUpperCase() }}</span></span>
-          </template>
+          <!-- 歌曲信息只显示值，用 / 隔开（风格/主题/情绪；旧记录回退为时长/时间/格式） -->
+          <span v-if="trackSubText">{{ trackSubText }}</span>
         </template>
         <span v-else>{{ playlist.length ? `共 ${playlist.length} 首，点击播放从列表首曲开始` : '暂无曲目' }}</span>
         <span v-if="remotePlaying" class="remote-hint">正在其他窗口播放</span>
@@ -932,6 +914,21 @@ const playerTitle = computed(() => {
   return '播放列表'
 })
 
+/** 歌曲副标题信息：不显示标签，只显示值，用 / 隔开
+ * （风格/主题/情绪；旧记录无创作信息时回退为时长/时间/格式，格式加载中/出错时不显示） */
+const trackSubText = computed(() => {
+  const t = props.track
+  if (!t) return ''
+  if (t.theme || t.mood || t.style) {
+    return [t.style, t.theme, t.mood].filter(Boolean).join(' / ')
+  }
+  const parts: string[] = []
+  if (t.durationSec) parts.push(`${t.durationSec} 秒`)
+  if (t.createTime) parts.push(formatDateTime(t.createTime))
+  if (!loading.value && !error.value) parts.push(String(t.audioFormat || 'wav').toUpperCase())
+  return parts.join(' / ')
+})
+
 const formatTime = (seconds: number) => {
   const total = Math.max(0, Math.floor(seconds || 0))
   const m = Math.floor(total / 60)
@@ -1049,13 +1046,14 @@ const lyricsHint = computed(() => {
     : '歌词无时间戳，时间轴按字符权重估算；点击行可跳转'
 })
 
-/** 把歌词行滚动到可视区居中位置：基于 rect 计算，兼容滚动容器与行列表分离、列表 margin 居中等 offsetTop 参照系算偏的场景 */
-const scrollLyricLineToCenter = (container: HTMLElement | null, element: HTMLElement | undefined) => {
+/** 把歌词行滚动到可视区居中位置：基于 rect 计算，兼容滚动容器与行列表分离、列表 margin 居中等 offsetTop 参照系算偏的场景；
+ *  instant=true 立即跳转（打开歌词面板/进入全屏时定位到当前时间轴行），默认平滑滚动（播放中当前行切换） */
+const scrollLyricLineToCenter = (container: HTMLElement | null, element: HTMLElement | undefined, instant = false) => {
   if (!container || !element) return
   const elRect = element.getBoundingClientRect()
   const cRect = container.getBoundingClientRect()
   const delta = elRect.top - cRect.top - (cRect.height - elRect.height) / 2
-  container.scrollTo({ top: Math.max(0, container.scrollTop + delta), behavior: 'smooth' })
+  container.scrollTo({ top: Math.max(0, container.scrollTop + delta), behavior: instant ? 'auto' : 'smooth' })
 }
 
 /** 当前行变化时把歌词滚动到居中位置：底部条歌词面板与全屏大歌词分别处理（避免无谓渲染） */
@@ -1070,6 +1068,18 @@ watch(activeLyricIndex, (index) => {
       const list = fsLyricsListRef.value
       scrollLyricLineToCenter(fsLyricsScrollerRef.value, list?.children[index] as HTMLElement | undefined)
     }
+  })
+})
+
+/** 歌词面板打开、或歌词加载完成渲染后：立即按当前播放进度定位到时间轴对应行
+ *  （不等当前行变化、不用平滑滚动；避免面板打开时停在顶部或上次浏览位置） */
+watch([lyricsVisible, () => lyricLines.value.length], ([visible, lineCount]) => {
+  if (!visible || lineCount <= 0) return
+  void nextTick(() => {
+    const index = activeLyricIndex.value
+    if (index < 0) return
+    const list = lyricsListRef.value
+    scrollLyricLineToCenter(list, list?.children[index] as HTMLElement | undefined, true)
   })
 })
 
@@ -1134,7 +1144,8 @@ const toggleFullscreen = async () => {
     }
   }
   const list = fsLyricsListRef.value
-  scrollLyricLineToCenter(fsLyricsScrollerRef.value, list?.children[activeLyricIndex.value] as HTMLElement | undefined)
+  // 进入全屏即显示歌词：立即定位到当前时间轴行（不平滑滚动）
+  scrollLyricLineToCenter(fsLyricsScrollerRef.value, list?.children[activeLyricIndex.value] as HTMLElement | undefined, true)
 }
 
 /** 切换曲目：直接交给 <audio> 流式加载（渐进播放 + Range 续传），不再预先下载完整文件。 */
@@ -1831,21 +1842,6 @@ onBeforeUnmount(() => {
   margin-top: 2px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
-}
-
-/* 创作信息键值分明：标签小一次号、次级色弱化，值用常规色突出；风格为主项，值再加粗 */
-.sub-label {
-  margin-right: 4px;
-  color: var(--el-text-color-secondary);
-  font-size: 11px;
-}
-
-.sub-value {
-  color: var(--el-text-color-regular);
-}
-
-.sub-style .sub-value {
-  font-weight: 600;
 }
 
 .remote-hint {

@@ -17,4 +17,16 @@ public class MusicConfigRequest {
     private String whisperxLanguage;
     /** whisperX 对齐请求超时秒数（可空=不修改；范围 10-7200） */
     private Integer whisperxTimeoutSeconds;
+    /** 歌词对齐引擎（可空=不修改：whisperx / stars） */
+    private String alignEngine;
+    /** STARS 对齐服务地址（可空=不修改；空字符串=停用 STARS 对齐功能） */
+    private String starsBaseUrl;
+    /** STARS 模型（可空=不修改：chinese / bilingual） */
+    private String starsModel;
+    /** STARS 对齐请求超时秒数（可空=不修改；范围 10-7200） */
+    private Integer starsTimeoutSeconds;
+    /** 后端写对齐音频的目录（可空=不修改；须为绝对路径，与 STARS 容器共享挂载） */
+    private String starsMusicDir;
+    /** STARS 容器内可见的音频目录路径（可空=不修改；须为绝对路径） */
+    private String starsRemoteMusicDir;
 }

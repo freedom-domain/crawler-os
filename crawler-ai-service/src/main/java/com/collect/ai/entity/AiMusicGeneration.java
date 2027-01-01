@@ -44,6 +44,7 @@ public class AiMusicGeneration {
     private String genSource;
     private String audioBucket;
     private String audioObject;
+    /** 歌词 .txt 的 MinIO 对象路径（存量旧字段：新记录歌词只存数据库 lyrics 字段，不再上传 MinIO；仅删除存量记录时清理该对象） */
     private String lyricsObject;
     private String audioFormat;
     private Long audioSize;

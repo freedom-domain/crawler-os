@@ -79,7 +79,7 @@ final class LyricsTimelineMatcher {
     }
 
     /** 歌词行（解析后）：文本 + 是否段落标记 + 分词 */
-    private record LyricLine(String text, boolean section, List<String> tokens) {
+    record LyricLine(String text, boolean section, List<String> tokens) {
     }
 
     /**
@@ -204,6 +204,99 @@ final class LyricsTimelineMatcher {
         return new Timeline(transcript.language() == null ? "" : transcript.language(), round(duration), result);
     }
 
+    /**
+     * 由已知字级时间戳构建行级时间轴（STARS 强制对齐路径）：对齐词与歌词同源
+     * （与 {@link LyricsPhonemizer} 同一分词口径：仅单字 CJK 参与对齐、按歌词顺序），
+     * 逐行按可对齐字数直接消费对应时间戳，无需转写匹配；
+     * 命中行取首/末字时间并附字级词，未命中行（段落标记/舞台提示/无中文字的行）按字符权重插值，
+     * 保证时间轴连续单调。
+     *
+     * @param lyrics           歌词原文（可含 LRC 时间戳/段落标记；空或空白返回空时间轴）
+     * @param alignedWords     字级对齐结果（按歌词顺序；可为空，全空时整段按权重分配）
+     * @param fallbackDuration 总时长（秒；STARS 路径传 TextGrid 时长，无则传记录时长）
+     */
+    static Timeline buildFromAlignedWords(String lyrics, List<Word> alignedWords, double fallbackDuration) {
+        List<LyricLine> lyricLines = parseLyricLines(lyrics);
+        double duration = Math.max(fallbackDuration, 0);
+        if (lyricLines.isEmpty()) {
+            return new Timeline("zh", round(duration), List.of());
+        }
+        int count = lyricLines.size();
+        Double[] lineStart = new Double[count];
+        Double[] lineEnd = new Double[count];
+        List<List<TimelineWord>> lineWords = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            lineWords.add(List.of());
+        }
+        List<Word> words = alignedWords == null ? List.of() : alignedWords;
+        int wordPtr = 0;
+        for (int i = 0; i < count; i++) {
+            LyricLine line = lyricLines.get(i);
+            if (line.section()) {
+                continue;
+            }
+            Double first = null;
+            double last = 0;
+            List<TimelineWord> hit = new ArrayList<>();
+            for (String token : line.tokens()) {
+                // 仅单字 CJK token 参与对齐（与 LyricsPhonemizer 音素化口径一致；拉丁词无对齐时间）
+                if (token.length() != 1 || !isCjk(token.charAt(0))) {
+                    continue;
+                }
+                if (wordPtr >= words.size()) {
+                    break;
+                }
+                Word word = words.get(wordPtr++);
+                hit.add(new TimelineWord(word.text(), round(word.start()), round(word.end())));
+                if (first == null) {
+                    first = word.start();
+                }
+                last = word.end();
+            }
+            if (first != null) {
+                lineStart[i] = clamp(first, duration);
+                lineEnd[i] = clamp(Math.max(last, first), duration);
+                lineWords.set(i, hit);
+            }
+        }
+
+        // 单调性保障：start 不降、end 不早于 start（与 match 一致）
+        boolean hasPrev = false;
+        double prevStart = 0;
+        for (int i = 0; i < count; i++) {
+            if (lineStart[i] == null) {
+                continue;
+            }
+            if (hasPrev && lineStart[i] < prevStart) {
+                lineStart[i] = prevStart;
+            }
+            if (lineEnd[i] != null && lineEnd[i] < lineStart[i]) {
+                lineEnd[i] = lineStart[i];
+            }
+            prevStart = lineStart[i];
+            hasPrev = true;
+        }
+
+        // 插值前捕获匹配标记（插值会给未分配行补 lineStart）
+        boolean[] matchedFlags = new boolean[count];
+        for (int i = 0; i < count; i++) {
+            matchedFlags[i] = lineStart[i] != null;
+        }
+
+        // 未分配行插值（与 match 一致）
+        interpolate(lineStart, lineEnd, lyricLines, duration);
+
+        List<TimelineLine> result = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            LyricLine line = lyricLines.get(i);
+            double start = lineStart[i] == null ? 0 : lineStart[i];
+            double end = lineEnd[i] == null ? start : lineEnd[i];
+            result.add(new TimelineLine(line.text(), line.section(), matchedFlags[i],
+                    round(start), round(Math.max(end, start)), lineWords.get(i)));
+        }
+        return new Timeline("zh", round(duration), result);
+    }
+
     /** 解析歌词为行：去空行、剥离行首 LRC 时间戳、识别段落标记/舞台提示、跳过元数据标签；并分词 */
     static List<LyricLine> parseLyricLines(String lyrics) {
         List<LyricLine> lines = new ArrayList<>();
@@ -270,7 +363,7 @@ final class LyricsTimelineMatcher {
     }
 
     /** CJK 统一表意文字（基本区 + 扩展 A）：逐字成 token */
-    private static boolean isCjk(int codePoint) {
+    static boolean isCjk(int codePoint) {
         return (codePoint >= 0x4E00 && codePoint <= 0x9FFF)
                 || (codePoint >= 0x3400 && codePoint <= 0x4DBF);
     }

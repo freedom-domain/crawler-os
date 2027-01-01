@@ -31,6 +31,18 @@ public class AiMusicConfig {
     private String whisperxLanguage;
     /** whisperX 对齐请求超时秒数（NULL 沿用默认 600） */
     private Integer whisperxTimeoutSeconds;
+    /** 歌词对齐引擎：whisperx=转写匹配、stars=歌声强制对齐（NULL 沿用默认 whisperx） */
+    private String alignEngine;
+    /** STARS 对齐服务基础地址（NULL 沿用默认；空字符串表示停用 STARS 对齐） */
+    private String starsBaseUrl;
+    /** STARS 模型：chinese=中文、bilingual=中英双语（NULL 沿用默认 chinese） */
+    private String starsModel;
+    /** STARS 对齐请求超时秒数（NULL 沿用默认 1200） */
+    private Integer starsTimeoutSeconds;
+    /** 后端写对齐音频的目录（与 STARS 容器共享挂载；NULL 沿用默认） */
+    private String starsMusicDir;
+    /** STARS 容器内可见的音频目录路径（对应 starsMusicDir；NULL 沿用默认） */
+    private String starsRemoteMusicDir;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 }

@@ -16,10 +16,20 @@
                 />
               </div>
             </el-tooltip>
-            <!-- 接口配置仅管理员可见：后端 GET/PUT /ai/music/config 为管理员接口 -->
-            <el-button v-if="isAdmin" :icon="Setting" @click="musicConfigDrawerVisible = true">接口配置</el-button>
-            <el-button :icon="Timer" @click="openAutoGenDrawer">自动生成</el-button>
+            <!-- 低频操作收纳到「更多」下拉（自动生成/剪切板导入/接口配置），减少顶栏按钮数量；新建生成为高频主操作保留按钮，置于「更多」之前 -->
             <el-button type="primary" :icon="Headset" @click="openConfigDrawer">新建生成</el-button>
+            <el-dropdown trigger="click" @command="handleHeaderCommand">
+              <el-button :icon="MoreFilled">更多</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="auto-gen" :icon="Timer">自动生成</el-dropdown-item>
+                  <!-- 剪切板导入：解析「复制歌曲信息」复制的 JSON 回填生成表单；纯文本导入到风格描述 -->
+                  <el-dropdown-item command="import" :icon="DocumentCopy">从剪切板导入</el-dropdown-item>
+                  <!-- 接口配置仅管理员可见：后端 GET/PUT /ai/music/config 为管理员接口 -->
+                  <el-dropdown-item v-if="isAdmin" command="config" :icon="Setting" divided>接口配置</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </div>
         </div>
       </template>
@@ -63,7 +73,7 @@
           </template>
           <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip resizable>
             <template #default="{ row }">
-              {{ row.name }}
+              <span class="song-name-cell">{{ row.name }}</span>
               <el-tag v-if="isPendingStatus(row.status)" size="small" :type="row.status === 'QUEUED' ? 'info' : 'warning'">
                 {{ row.status === 'QUEUED' ? '排队中' : '生成中' }}
               </el-tag>
@@ -115,6 +125,7 @@
                       {{ row.alignStatus === 'ALIGNING' ? '歌词对齐中…' : row.lyricsAligned ? '重新对齐歌词' : '歌词对齐' }}
                     </el-dropdown-item>
                     <el-dropdown-item command="add-playlist" :icon="FolderAdd" :disabled="isPendingStatus(row.status)">加入播放列表</el-dropdown-item>
+                    <el-dropdown-item command="copy" :icon="CopyDocument">复制歌曲信息</el-dropdown-item>
                     <el-dropdown-item command="edit" :icon="Edit" :disabled="isPendingStatus(row.status)">编辑</el-dropdown-item>
                     <el-dropdown-item command="rename" :icon="EditPen">重命名</el-dropdown-item>
                     <el-dropdown-item command="delete" :icon="Delete" divided class="is-danger">删除</el-dropdown-item>
@@ -139,23 +150,25 @@
     </el-card>
 
     <!-- 歌词预览抽屉：原始歌词 / whisperX 对齐时间轴（逐行时间戳 + 实配/插值标记） -->
-    <el-drawer v-model="lyricsDialogVisible" title="歌词预览" direction="rtl" size="min(640px, 94vw)" append-to-body>
+    <el-drawer v-model="lyricsDialogVisible" title="歌词预览" direction="rtl" size="min(640px, 94vw)" class="lyrics-preview-drawer" append-to-body>
       <template v-if="lyricsRecord">
+        <!-- 歌曲名称：独立突出显示（加粗+大字号，与列表歌名突出一致） -->
+        <div class="lyrics-dialog-name">{{ lyricsRecord.name || `曲目 #${lyricsRecord.id}` }}</div>
         <div class="lyrics-dialog-meta">
-          <span>名称：{{ lyricsRecord.name || `曲目 #${lyricsRecord.id}` }}</span>
           <span>时间：{{ formatDateTime(lyricsRecord.createTime) }}</span>
           <span>时长：{{ lyricsRecord.durationSec }} 秒</span>
           <span>字数：{{ [...(lyricsRecord.lyrics || '')].length }}</span>
         </div>
-        <!-- 对齐结果（仅已对齐曲目显示）：逐行时间轴 + 实配/插值标记，可切回原始歌词 -->
+        <!-- 对齐结果（仅已对齐曲目显示）：逐行时间轴 + 实配/插值标记，可切回原始歌词；
+             查看原始歌词时不显示「对齐结果」标题，仅保留切换按钮 -->
         <div v-if="lyricsRecord.lyricsAligned" class="lyrics-align-header">
-          <span class="lyrics-align-title">对齐结果（whisperX）</span>
-          <el-button link type="primary" size="small"
+          <span v-if="lyricsViewMode === 'aligned'" class="lyrics-align-title">对齐结果</span>
+          <el-button class="align-view-toggle" link type="primary" size="small"
             @click="lyricsViewMode = lyricsViewMode === 'aligned' ? 'raw' : 'aligned'">
             {{ lyricsViewMode === 'aligned' ? '查看原始歌词' : '查看对齐时间轴' }}
           </el-button>
         </div>
-        <div v-if="lyricsRecord.lyricsAligned && lyricsViewMode === 'aligned'" v-loading="lyricsTimelineLoading">
+        <div v-if="lyricsRecord.lyricsAligned && lyricsViewMode === 'aligned'" v-loading="lyricsTimelineLoading" class="lyrics-align-body">
           <template v-if="lyricsTimeline">
             <div class="lyrics-dialog-meta lyrics-align-meta">
               <span>识别语言：{{ lyricsTimeline.language || '—' }}</span>
@@ -828,12 +841,13 @@
       <AiMusicConfig />
     </el-drawer>
 
-    <!-- 音乐自动生成任务抽屉（定时版 AI 一键生成）：任务到达生成间隔后由后端定时扫描触发「AI 创作 → 音乐生成」，结果归属当前用户 -->
+    <!-- 音乐自动生成任务抽屉（定时版 AI 一键生成）：任务到达生成间隔后由后端定时扫描触发「AI 创作 → 音乐生成」，结果归属当前用户；
+         宽度保证任务表格（列宽合计约 891px）+ 抽屉内边距（20px×2）完整显示、不出现横向滚动条 -->
     <el-drawer
       v-model="autoGenDrawerVisible"
       title="音乐自动生成任务"
       direction="rtl"
-      size="min(920px, 96vw)"
+      size="min(980px, 96vw)"
     >
       <div class="auto-gen-toolbar">
         <span class="auto-gen-hint">任务到达生成间隔后，AI 据所选主题/情绪/风格/乐器自动创作并生成音乐（每次随机种子保证多样），结果出现在音乐列表</span>
@@ -1000,11 +1014,12 @@
       </div>
     </el-drawer>
 
-    <!-- 自动生成任务 运行记录弹窗：每次运行（定时/立即）快照的全部参数与结果 -->
-    <el-dialog
+    <!-- 自动生成任务 运行记录抽屉：每次运行（定时/立即）快照的全部参数与结果 -->
+    <el-drawer
       v-model="runRecordsVisible"
       title="运行记录"
-      width="min(920px, 96vw)"
+      direction="rtl"
+      size="min(760px, 94vw)"
       append-to-body
     >
       <div class="run-records-hint">每次运行快照当次全部参数与结果；「随机」选项记录解析后的实际值，点「详情」查看完整参数</div>
@@ -1044,6 +1059,43 @@
         layout="total, sizes, prev, pager, next, jumper"
         @change="loadRunRecords"
       />
+    </el-drawer>
+
+    <!-- 歌词对齐引擎选择：默认接口配置所选引擎，本次对齐可切换（STARS 暂仅支持中文歌词） -->
+    <el-dialog v-model="alignDialogVisible" title="歌词对齐" width="min(520px, 94vw)" append-to-body>
+      <p class="align-dialog-hint">
+        {{ alignDialogRecord?.lyricsAligned
+          ? `“${alignDialogRecord?.name || '曲目'}”已对齐过，重新对齐将覆盖现有时间轴。`
+          : `将对“${alignDialogRecord?.name || '曲目'}”的音频与歌词对齐生成时间轴。` }}
+        后台任务，可能需要几分钟。
+      </p>
+      <el-radio-group v-model="alignEngineChoice" class="align-engine-group">
+        <el-radio value="whisperx">whisperX（转写匹配）</el-radio>
+        <el-radio value="stars">STARS（歌声强制对齐）</el-radio>
+      </el-radio-group>
+      <small class="align-dialog-hint">
+        默认为「接口配置」所选的对齐引擎（当前 {{ defaultAlignEngine === 'stars' ? 'STARS' : 'whisperX' }}）；
+        STARS 暂仅支持中文歌词，所选引擎服务未配置时提交会提示。
+      </small>
+      <template #footer>
+        <el-button @click="alignDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmAlign">开始对齐</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 剪切板导入兜底弹窗：Clipboard API 不可用（非安全上下文/权限被拒）时手动粘贴复制的歌曲信息 -->
+    <el-dialog v-model="pasteImportVisible" title="从剪切板导入" width="min(560px, 94vw)" append-to-body>
+      <div class="paste-import-hint">复制歌曲信息后，在下方文本框按 Ctrl+V（Mac 为 ⌘+V）粘贴</div>
+      <el-input
+        v-model="pasteImportText"
+        type="textarea"
+        :rows="8"
+        placeholder="在此粘贴复制的歌曲信息…"
+      />
+      <template #footer>
+        <el-button @click="pasteImportVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmPasteImport">导入</el-button>
+      </template>
     </el-dialog>
 
     <!-- 运行记录 详情抽屉：单次运行的全部参数快照 -->
@@ -1161,10 +1213,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
-import { Close, CopyDocument, Delete, Download, Document, Edit, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search, Setting, Timer, VideoPlay } from '@element-plus/icons-vue'
+import { Close, CopyDocument, Delete, DocumentCopy, Download, Document, Edit, EditPen, FolderAdd, Headset, MagicStick, MoreFilled, Refresh, Search, Setting, Timer, VideoPlay } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   alignMusicLyrics,
+  musicAlignDefaultEngine,
   createMusicAutoGenTask,
   deleteMusicAutoGenTask,
   deleteMusicHistory,
@@ -1384,6 +1437,16 @@ const playRecord = (record: any) => {
   musicPlayerStore.play(record)
 }
 
+/** 音频下载文件名：用歌曲名称，替换常见文件系统非法字符（\ / : * ? " < > | 与控制字符）为 _，
+ *  去首尾空白与结尾的点（Windows 不允许）；名称为空时返回空串由调用方回退 */
+const sanitizeAudioFileName = (name: unknown) => {
+  const text = typeof name === 'string' ? name.trim() : ''
+  if (!text) {
+    return ''
+  }
+  return text.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/[.\s]+$/, '')
+}
+
 const downloadRecord = async (record: any) => {
   let url = ''
   try {
@@ -1391,7 +1454,9 @@ const downloadRecord = async (record: any) => {
     url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `music_${record.id}.${record.audioFormat || 'wav'}`
+    // 保存文件名用歌曲名称（如「饮酒江湖.mp3」）；名称为空回退 music_<id>
+    const baseName = sanitizeAudioFileName(record.name) || `music_${record.id}`
+    link.download = `${baseName}.${record.audioFormat || 'wav'}`
     document.body.appendChild(link)
     link.click()
     link.remove()
@@ -1421,7 +1486,23 @@ const downloadLyrics = async (record: any) => {
   }
 }
 
-/** 复制歌词到剪贴板：优先异步 Clipboard API，非安全上下文（http+IP 访问）回退 execCommand */
+/** 写剪贴板：优先异步 Clipboard API，非安全上下文（http+IP 访问）回退 execCommand */
+const writeClipboard = async (text: string) => {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.style.position = 'fixed'
+  textarea.style.opacity = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  document.execCommand('copy')
+  document.body.removeChild(textarea)
+}
+
+/** 复制歌词到剪贴板 */
 const copyLyrics = async (record: any) => {
   const text = record?.lyrics || ''
   if (!text) {
@@ -1429,21 +1510,116 @@ const copyLyrics = async (record: any) => {
     return
   }
   try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text)
-    } else {
-      const textarea = document.createElement('textarea')
-      textarea.value = text
-      textarea.style.position = 'fixed'
-      textarea.style.opacity = '0'
-      document.body.appendChild(textarea)
-      textarea.select()
-      document.execCommand('copy')
-      document.body.removeChild(textarea)
-    }
+    await writeClipboard(text)
     ElMessage.success('歌词已复制')
   } catch {
     ElMessage.error('复制失败，请手动选择复制')
+  }
+}
+
+/** 歌曲信息可复制/可导入的字段（与生成表单回填字段一致；durationSec/seed 为数值） */
+const SONG_INFO_FIELDS = ['name', 'theme', 'mood', 'style', 'prompt', 'lyrics', 'durationSec', 'seed'] as const
+
+/** 字段值是否可复制/导入：非空字符串或数值（时长/种子） */
+const hasSongInfoValue = (value: unknown) =>
+  (typeof value === 'string' && value.trim().length > 0) || (typeof value === 'number' && value >= 0)
+
+/** 复制歌曲信息：创作字段 JSON（名称/主题/情绪/风格/描述/歌词/时长/种子），供「从剪切板导入」解析回填生成表单 */
+const copyRecordInfo = async (record: any) => {
+  const info: Record<string, string | number> = {}
+  for (const key of SONG_INFO_FIELDS) {
+    const value = record?.[key]
+    if (hasSongInfoValue(value)) info[key] = value as string | number
+  }
+  if (!Object.keys(info).length) {
+    ElMessage.warning('暂无可复制的歌曲信息')
+    return
+  }
+  try {
+    await writeClipboard(JSON.stringify(info, null, 2))
+    ElMessage.success('歌曲信息已复制，可通过「从剪切板导入」回填生成表单')
+  } catch {
+    ElMessage.error('复制失败，请手动选择复制')
+  }
+}
+
+/* ---------------------------------------- 从剪切板导入歌曲信息 ---------------------------------------- */
+
+/** 粘贴兜底弹窗显隐与内容：Clipboard API 读取失败时使用 */
+const pasteImportVisible = ref(false)
+const pasteImportText = ref('')
+
+/** 导入内容解析并回填生成表单：
+ *  JSON 对象含歌曲信息字段 → 逐字段回填（名称/主题/情绪/风格/描述/歌词/时长/种子）；
+ *  其余文本 → 导入到「音乐风格描述」；两种情况均打开生成配置抽屉，由用户确认后再生成 */
+const applyImportedSongInfo = (raw: string) => {
+  const text = (raw || '').trim()
+  if (!text) {
+    ElMessage.warning('剪切板内容为空，请先复制歌曲信息')
+    return
+  }
+  let info: any = null
+  try {
+    const parsed = JSON.parse(text)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) info = parsed
+  } catch {
+    info = null
+  }
+  if (info && SONG_INFO_FIELDS.some((key) => hasSongInfoValue(info[key]))) {
+    name.value = typeof info.name === 'string' ? info.name : ''
+    genTheme.value = typeof info.theme === 'string' ? info.theme : ''
+    genMood.value = typeof info.mood === 'string' ? info.mood : ''
+    style.value = typeof info.style === 'string' ? info.style : ''
+    prompt.value = typeof info.prompt === 'string' ? info.prompt : ''
+    lyrics.value = typeof info.lyrics === 'string' ? info.lyrics : ''
+    // 时长：正数才回填（与「再次生成」一致，不夹取协议上下限，由表单输入框约束）
+    if (typeof info.durationSec === 'number' && info.durationSec > 0) durationSec.value = info.durationSec
+    // 种子：回显复制时的原始种子（同种子生成完全相同的音频，便于复现），与「再次生成」一致
+    if (typeof info.seed === 'number' && info.seed >= 0) seed.value = info.seed
+    configDrawerVisible.value = true
+    ElMessage.success('已从剪切板导入歌曲信息')
+    return
+  }
+  prompt.value = text
+  configDrawerVisible.value = true
+  ElMessage.success('已将剪切板内容导入到「音乐风格描述」')
+}
+
+/** 从剪切板导入：优先 Clipboard API 直接读取；不可用/被拒/内容为空时回退手动粘贴弹窗 */
+const importFromClipboard = async () => {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      const text = await navigator.clipboard.readText()
+      if (text.trim()) {
+        applyImportedSongInfo(text)
+        return
+      }
+    }
+  } catch {
+    // 权限被拒或读取失败：走手动粘贴兜底
+  }
+  pasteImportText.value = ''
+  pasteImportVisible.value = true
+}
+
+/** 兜底弹窗确认导入 */
+const confirmPasteImport = () => {
+  if (!pasteImportText.value.trim()) {
+    ElMessage.warning('请先粘贴复制的歌曲信息')
+    return
+  }
+  pasteImportVisible.value = false
+  applyImportedSongInfo(pasteImportText.value)
+}
+
+/** 顶栏「更多」下拉命令：自动生成 / 剪切板导入 / 接口配置（低频操作收纳入口） */
+const handleHeaderCommand = (command: string) => {
+  if (command === 'auto-gen') {
+    openAutoGenDrawer()
+  } else if (command === 'import') {
+    void importFromClipboard()
+  } else if (command === 'config') {
+    musicConfigDrawerVisible.value = true
   }
 }
 
@@ -1976,6 +2152,8 @@ const removeRecord = async (record: any) => {
     ElMessage.success('已删除')
     // 播放器状态清理：从播放列表移除；若删除的是正在播放的曲目则自动切下一首（没有下一首则清空状态）
     musicPlayerStore.handleTracksDeleted([record.id])
+    // 被删记录若仍在生成跟踪中，结束其轮询，避免「生成任务已结束」误报（与批量删除一致）
+    if (pendingRecordIds.delete(String(record.id)) && !pendingRecordIds.size) stopPolling()
     if (list.value.length === 1 && page.value > 1) {
       page.value -= 1
     }
@@ -2028,10 +2206,24 @@ const handleBatchDelete = async () => {
 }
 
 /** 历史行「更多」下拉菜单命令分发。 */
-/* whisperX 歌词对齐（异步任务）：确认弹窗后提交（接口即返回，alignStatus=ALIGNING），
+/* 歌词对齐（异步任务）：引擎选择弹窗（默认接口配置所选引擎，可按次切换）后提交（接口即返回，alignStatus=ALIGNING），
  * 轮询详情接口跟踪至终态（ALIGNED 成功提示并刷新播放器缓存 / FAILED 提示原因）。
  * 多曲目可并行对齐、各自轮询；页面卸载时清理定时器（后台任务不受影响，刷新/翻页后恢复轮询） */
 const aligningId = ref<string | null>(null)
+/** 歌词对齐引擎选择弹窗：显隐、目标记录、本次所选引擎 */
+const alignDialogVisible = ref(false)
+const alignDialogRecord = ref<any>(null)
+const alignEngineChoice = ref('whisperx')
+/** 默认对齐引擎（接口配置所选引擎，页面加载时拉取；拉取失败回退 whisperx） */
+const defaultAlignEngine = ref('whisperx')
+const loadDefaultAlignEngine = async () => {
+  try {
+    const res: any = await musicAlignDefaultEngine()
+    defaultAlignEngine.value = res?.data === 'stars' ? 'stars' : 'whisperx'
+  } catch {
+    // 拉取失败保持 whisperx 默认（后端提交时仍会校验引擎配置可用性）
+  }
+}
 const alignPollTimers = new Map<string, number>()
 const ALIGN_POLL_INTERVAL_MS = 3000
 
@@ -2089,24 +2281,24 @@ const resumeAlignPolling = () => {
   }
 }
 
-const alignRecordLyrics = async (record: any) => {
+/** 打开歌词对齐弹窗：引擎默认接口配置所选引擎，本次对齐可切换 */
+const openAlignDialog = (record: any) => {
+  if (aligningId.value || record.alignStatus === 'ALIGNING') return
+  alignDialogRecord.value = record
+  alignEngineChoice.value = defaultAlignEngine.value
+  alignDialogVisible.value = true
+}
+
+/** 确认对齐：按弹窗所选引擎提交对齐任务（接口即返回），轮询详情接口跟踪至终态 */
+const confirmAlign = async () => {
+  const record = alignDialogRecord.value
+  if (!record) return
   const id = String(record.id)
   if (aligningId.value || record.alignStatus === 'ALIGNING') return
-  const name = record.name || `曲目 #${record.id}`
-  try {
-    await ElMessageBox.confirm(
-      record.lyricsAligned
-        ? `“${name}”已对齐过，重新对齐将覆盖现有时间轴。将转写音频并匹配歌词（后台任务，可能需要几分钟），确认开始？`
-        : `将对“${name}”转写音频并匹配歌词生成时间轴（后台任务，可能需要几分钟），确认开始？`,
-      '歌词对齐',
-      { type: 'info' }
-    )
-  } catch {
-    return
-  }
+  alignDialogVisible.value = false
   aligningId.value = id
   try {
-    const response: any = await alignMusicLyrics(id)
+    const response: any = await alignMusicLyrics(id, alignEngineChoice.value)
     const data = response?.data
     if (data && typeof data === 'object') {
       Object.assign(record, {
@@ -2123,6 +2315,7 @@ const alignRecordLyrics = async (record: any) => {
     // 请求拦截器已提示错误
   } finally {
     aligningId.value = null
+    alignDialogRecord.value = null
   }
 }
 
@@ -2132,9 +2325,11 @@ const handleRowCommand = (command: string, record: any) => {
   } else if (command === 'lyrics') {
     void openLyricsPreview(record)
   } else if (command === 'align') {
-    void alignRecordLyrics(record)
+    openAlignDialog(record)
   } else if (command === 'add-playlist') {
     musicPlayerStore.addToPlaylist(record)
+  } else if (command === 'copy') {
+    void copyRecordInfo(record)
   } else if (command === 'edit') {
     openEditRecord(record)
   } else if (command === 'rename') {
@@ -2540,7 +2735,7 @@ const handleAutoGenTaskCommand = (command: string, task: any) => {
 }
 
 onMounted(async () => {
-  await Promise.all([loadData(), loadChatModels(), loadProtocols()])
+  await Promise.all([loadData(), loadChatModels(), loadProtocols(), loadDefaultAlignEngine()])
   // 页面刷新回显：跟踪所有生成中/排队的任务（完成后提示、交给播放器并刷新列表）
   list.value.forEach((row: any) => {
     if (isPendingStatus(row.status)) {
@@ -2606,6 +2801,15 @@ onUnmounted(() => {
   background: var(--el-color-danger-light-9);
 }
 
+/* 歌词预览歌名：主题色 + 加粗 + 大字号独立突出显示（与列表歌名突出一致） */
+.lyrics-dialog-name {
+  margin-bottom: 8px;
+  font-weight: 700;
+  font-size: 18px;
+  color: var(--el-color-primary);
+  word-break: break-all;
+}
+
 .lyrics-dialog-meta {
   display: flex;
   flex-wrap: wrap;
@@ -2623,6 +2827,12 @@ onUnmounted(() => {
   margin: 2px 0 6px;
 }
 
+/* 切换按钮恒靠右：对齐视图与原始歌词视图下位置一致
+   （原始歌词视图标题隐藏，space-between 单子元素会退回左侧，margin-left:auto 固定到右侧） */
+.align-view-toggle {
+  margin-left: auto;
+}
+
 .lyrics-align-title {
   font-weight: 600;
   font-size: 14px;
@@ -2633,8 +2843,31 @@ onUnmounted(() => {
   margin-bottom: 6px;
 }
 
+/* 歌曲名称突出显示：主题色 + 加粗 + 大字号，列表中一眼可辨 */
+.song-name-cell {
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--el-color-primary);
+}
+
+/* 歌词预览抽屉：body 纵向 flex——元信息固定顶部，歌词/对齐时间轴区域撑满窗口剩余高度（内部滚动），
+   替代原先 55vh/46vh 限高导致的下方留白 */
+.lyrics-preview-drawer :deep(.el-drawer__body) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.lyrics-align-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .lyrics-align-list {
-  max-height: 46vh;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 4px 12px;
   border: 1px solid var(--el-border-color-lighter);
@@ -2668,13 +2901,15 @@ onUnmounted(() => {
 }
 
 .lyrics-align-empty {
+  flex: 1;
   padding: 14px 0;
   color: var(--el-text-color-secondary);
   font-size: 13px;
 }
 
 .lyrics-dialog-text {
-  max-height: 55vh;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 12px 14px;
   border-radius: 6px;
@@ -2709,7 +2944,7 @@ onUnmounted(() => {
   align-items: center;
 }
 
-/* 卡片标题行右侧按钮组：接口配置（仅管理员）+ 新建生成 */
+/* 卡片标题行右侧按钮组：播放器开关 + 新建生成 + 更多下拉（自动生成/剪切板导入/接口配置） */
 .card-header-actions {
   display: flex;
   align-items: center;
@@ -2940,6 +3175,12 @@ onUnmounted(() => {
 .auto-gen-unit { margin-left: 8px; color: var(--ink-500); font-size: 12px; }
 .auto-gen-form-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--el-border-color); }
 .run-records-hint { color: var(--ink-500); font-size: 12px; margin-bottom: 12px; }
+.paste-import-hint { color: var(--ink-500); font-size: 12px; margin-bottom: 12px; }
+/* 提示文本：block 化（<small> 默认内联，vertical margin 不生效会导致间距不均） */
+.align-dialog-hint { display: block; margin: 0 0 12px; color: var(--ink-500); font-size: 12px; line-height: 1.6; }
+/* 引擎单选纵向布局：重置 Element Plus 默认值（.el-radio 横向 margin-right:30px、组 font-size:0），避免纵向排列错位 */
+.align-engine-group { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-bottom: 12px; }
+.align-engine-group :deep(.el-radio) { margin-right: 0; }
 .run-detail-meta { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 16px; padding: 14px 16px; background: var(--el-fill-color-light); border-radius: 8px; }
 .run-detail-meta-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .run-detail-meta-label { font-size: 12px; color: var(--ink-500); }

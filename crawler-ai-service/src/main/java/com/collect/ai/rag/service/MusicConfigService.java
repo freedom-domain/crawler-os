@@ -3,6 +3,7 @@ package com.collect.ai.rag.service;
 import com.collect.ai.entity.AiMusicConfig;
 import com.collect.ai.mapper.AiMusicConfigMapper;
 import com.collect.ai.rag.config.MusicProperties;
+import com.collect.ai.rag.config.StarsProperties;
 import com.collect.ai.rag.config.WhisperxProperties;
 import com.collect.ai.rag.dto.MusicConfigRequest;
 import com.collect.ai.rag.dto.MusicConfigResponse;
@@ -17,10 +18,10 @@ import java.time.LocalDateTime;
 import java.util.Set;
 
 /**
- * 音乐生成接口配置：AI 辅助 Token 预算与 whisperX 歌词对齐服务配置数据库持久化（单行）。
+ * 音乐生成接口配置：AI 辅助 Token 预算、歌词对齐引擎选择与 whisperX/STARS 对齐服务配置数据库持久化（单行）。
  * 服务地址/模型名称/API Key 与生成参数默认值由协议档案管理（ai_music_protocol，见 MusicProtocolService）；
- * whisperX 配置 NULL 沿用 application.yml/环境变量（app.ai.whisperx）；
- * 启动时加载并应用到 MusicProperties/WhisperxProperties（无记录时按 application.yml/环境变量初始化）；
+ * whisperX/STARS 配置 NULL 沿用 application.yml/环境变量（app.ai.whisperx / app.ai.stars / app.ai.music.align-engine）；
+ * 启动时加载并应用到 MusicProperties/WhisperxProperties/StarsProperties（无记录时按 application.yml/环境变量初始化）；
  * 更新时先应用运行时属性再落库，落库失败回滚运行时属性，保持两者一致。
  */
 @Service
@@ -32,6 +33,7 @@ public class MusicConfigService {
     private final AiMusicConfigMapper configMapper;
     private final MusicProperties properties;
     private final WhisperxProperties whisperxProperties;
+    private final StarsProperties starsProperties;
 
     @jakarta.annotation.PostConstruct
     public void load() {
@@ -78,6 +80,19 @@ public class MusicConfigService {
                 ? whisperxProperties.getLanguage() : config.getWhisperxLanguage());
         response.setWhisperxTimeoutSeconds(config.getWhisperxTimeoutSeconds() == null
                 ? whisperxProperties.getTimeoutSeconds() : config.getWhisperxTimeoutSeconds());
+        // 对齐引擎与 STARS 配置：NULL 按运行时属性默认值（yml/环境变量）返回生效值
+        response.setAlignEngine(config.getAlignEngine() == null
+                ? properties.getAlignEngine() : config.getAlignEngine());
+        response.setStarsBaseUrl(config.getStarsBaseUrl() == null
+                ? starsProperties.getBaseUrl() : config.getStarsBaseUrl());
+        response.setStarsModel(config.getStarsModel() == null
+                ? starsProperties.getModel() : config.getStarsModel());
+        response.setStarsTimeoutSeconds(config.getStarsTimeoutSeconds() == null
+                ? starsProperties.getTimeoutSeconds() : config.getStarsTimeoutSeconds());
+        response.setStarsMusicDir(config.getStarsMusicDir() == null
+                ? starsProperties.getMusicDir() : config.getStarsMusicDir());
+        response.setStarsRemoteMusicDir(config.getStarsRemoteMusicDir() == null
+                ? starsProperties.getRemoteMusicDir() : config.getStarsRemoteMusicDir());
         response.setUpdateTime(config.getUpdateTime());
         return response;
     }
@@ -119,6 +134,30 @@ public class MusicConfigService {
             validateWhisperxTimeout(request.getWhisperxTimeoutSeconds());
             config.setWhisperxTimeoutSeconds(request.getWhisperxTimeoutSeconds());
         }
+        if (request.getAlignEngine() != null) {
+            validateAlignEngine(request.getAlignEngine());
+            config.setAlignEngine(request.getAlignEngine().trim());
+        }
+        if (request.getStarsBaseUrl() != null) {
+            validateServiceBaseUrl(request.getStarsBaseUrl(), "STARS");
+            config.setStarsBaseUrl(request.getStarsBaseUrl().trim());
+        }
+        if (request.getStarsModel() != null) {
+            validateStarsModel(request.getStarsModel());
+            config.setStarsModel(request.getStarsModel().trim());
+        }
+        if (request.getStarsTimeoutSeconds() != null) {
+            validateAlignTimeout(request.getStarsTimeoutSeconds(), "STARS");
+            config.setStarsTimeoutSeconds(request.getStarsTimeoutSeconds());
+        }
+        if (request.getStarsMusicDir() != null) {
+            validateMusicDir(request.getStarsMusicDir(), "STARS 音频共享目录");
+            config.setStarsMusicDir(request.getStarsMusicDir().trim());
+        }
+        if (request.getStarsRemoteMusicDir() != null) {
+            validateMusicDir(request.getStarsRemoteMusicDir(), "STARS 容器音频目录");
+            config.setStarsRemoteMusicDir(request.getStarsRemoteMusicDir().trim());
+        }
 
         int previousNameTokens = properties.getMusicAssistNameTokens();
         int previousDescriptionTokens = properties.getMusicAssistDescriptionTokens();
@@ -128,6 +167,12 @@ public class MusicConfigService {
         String previousWhisperxBaseUrl = whisperxProperties.getBaseUrl();
         String previousWhisperxLanguage = whisperxProperties.getLanguage();
         int previousWhisperxTimeout = whisperxProperties.getTimeoutSeconds();
+        String previousAlignEngine = properties.getAlignEngine();
+        String previousStarsBaseUrl = starsProperties.getBaseUrl();
+        String previousStarsModel = starsProperties.getModel();
+        int previousStarsTimeout = starsProperties.getTimeoutSeconds();
+        String previousStarsMusicDir = starsProperties.getMusicDir();
+        String previousStarsRemoteMusicDir = starsProperties.getRemoteMusicDir();
         apply(config);
         config.setUpdateTime(LocalDateTime.now());
         try {
@@ -143,6 +188,12 @@ public class MusicConfigService {
             whisperxProperties.setBaseUrl(previousWhisperxBaseUrl);
             whisperxProperties.setLanguage(previousWhisperxLanguage);
             whisperxProperties.setTimeoutSeconds(previousWhisperxTimeout);
+            properties.setAlignEngine(previousAlignEngine);
+            starsProperties.setBaseUrl(previousStarsBaseUrl);
+            starsProperties.setModel(previousStarsModel);
+            starsProperties.setTimeoutSeconds(previousStarsTimeout);
+            starsProperties.setMusicDir(previousStarsMusicDir);
+            starsProperties.setRemoteMusicDir(previousStarsRemoteMusicDir);
             throw e;
         }
         return getConfig();
@@ -184,6 +235,25 @@ public class MusicConfigService {
         if (config.getWhisperxTimeoutSeconds() != null) {
             whisperxProperties.setTimeoutSeconds(config.getWhisperxTimeoutSeconds());
         }
+        // 对齐引擎与 STARS 配置：NULL 保持运行时属性默认值（yml/环境变量）
+        if (config.getAlignEngine() != null) {
+            properties.setAlignEngine(config.getAlignEngine());
+        }
+        if (config.getStarsBaseUrl() != null) {
+            starsProperties.setBaseUrl(config.getStarsBaseUrl());
+        }
+        if (config.getStarsModel() != null) {
+            starsProperties.setModel(config.getStarsModel());
+        }
+        if (config.getStarsTimeoutSeconds() != null) {
+            starsProperties.setTimeoutSeconds(config.getStarsTimeoutSeconds());
+        }
+        if (config.getStarsMusicDir() != null) {
+            starsProperties.setMusicDir(config.getStarsMusicDir());
+        }
+        if (config.getStarsRemoteMusicDir() != null) {
+            starsProperties.setRemoteMusicDir(config.getStarsRemoteMusicDir());
+        }
     }
 
     /** Token 预算合法范围校验：128-32768（实际生效值还会按聊天模型上下文长度钳制） */
@@ -195,9 +265,14 @@ public class MusicConfigService {
 
     /** whisperX 服务地址：空字符串表示停用功能；否则须为有效 HTTP/HTTPS URL（≤512 字符） */
     private void validateWhisperxBaseUrl(String baseUrl) {
+        validateServiceBaseUrl(baseUrl, "whisperX");
+    }
+
+    /** 对齐服务地址（whisperX/STARS 共用校验）：空字符串表示停用功能；否则须为有效 HTTP/HTTPS URL（≤512 字符） */
+    private void validateServiceBaseUrl(String baseUrl, String label) {
         String trimmed = baseUrl == null ? "" : baseUrl.trim();
         if (trimmed.length() > 512) {
-            throw new BizException("whisperX 服务地址不能超过 512 个字符");
+            throw new BizException(label + " 服务地址不能超过 512 个字符");
         }
         if (trimmed.isEmpty()) {
             return;
@@ -210,7 +285,34 @@ public class MusicConfigService {
                 throw new IllegalArgumentException();
             }
         } catch (IllegalArgumentException e) {
-            throw new BizException("whisperX 服务地址必须是有效的 HTTP 或 HTTPS URL");
+            throw new BizException(label + " 服务地址必须是有效的 HTTP 或 HTTPS URL");
+        }
+    }
+
+    /** 歌词对齐引擎：whisperx / stars */
+    private void validateAlignEngine(String engine) {
+        String trimmed = engine == null ? "" : engine.trim();
+        if (!Set.of("whisperx", "stars").contains(trimmed)) {
+            throw new BizException("歌词对齐引擎只能是 whisperx 或 stars");
+        }
+    }
+
+    /** STARS 模型：chinese / bilingual（与服务 /config 的 models 对应） */
+    private void validateStarsModel(String model) {
+        String trimmed = model == null ? "" : model.trim();
+        if (!Set.of("chinese", "bilingual").contains(trimmed)) {
+            throw new BizException("STARS 模型只能是 chinese 或 bilingual");
+        }
+    }
+
+    /** 对齐音频共享目录：须为绝对路径（≤512 字符），后端与 STARS 容器经 bind-mount 共享 */
+    private void validateMusicDir(String dir, String label) {
+        String trimmed = dir == null ? "" : dir.trim();
+        if (trimmed.length() > 512) {
+            throw new BizException(label + "不能超过 512 个字符");
+        }
+        if (!trimmed.startsWith("/")) {
+            throw new BizException(label + "必须是绝对路径");
         }
     }
 
@@ -223,8 +325,13 @@ public class MusicConfigService {
 
     /** whisperX 对齐超时合法范围：10-7200 秒 */
     private void validateWhisperxTimeout(Integer timeoutSeconds) {
+        validateAlignTimeout(timeoutSeconds, "whisperX");
+    }
+
+    /** 对齐超时合法范围（whisperX/STARS 共用校验）：10-7200 秒 */
+    private void validateAlignTimeout(Integer timeoutSeconds, String label) {
         if (timeoutSeconds < 10 || timeoutSeconds > 7200) {
-            throw new BizException("whisperX 对齐超时须在 10-7200 秒之间");
+            throw new BizException(label + " 对齐超时须在 10-7200 秒之间");
         }
     }
 }

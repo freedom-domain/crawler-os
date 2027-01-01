@@ -148,12 +148,20 @@ public class MusicController {
         return R.ok(musicGenerationService.getLyrics(id, LoginUtils.getUserId(), isAdmin()));
     }
 
-    @Operation(summary = "whisperX 歌词对齐（异步）：立即返回，后台转写+匹配；轮询详情接口获取状态（alignStatus=ALIGNED/FAILED）")
+    @Operation(summary = "歌词对齐（异步）：立即返回，后台按所选引擎对齐（whisperx=转写匹配/stars=歌声强制对齐，缺省用接口配置所选引擎）；轮询详情接口获取状态（alignStatus=ALIGNED/FAILED）")
     @PostMapping("/history/{id}/align-lyrics")
-    public R<MusicGenerationResponse> alignLyrics(@PathVariable Long id) {
+    public R<MusicGenerationResponse> alignLyrics(@PathVariable Long id,
+                                                  @RequestParam(value = "engine", required = false) String engine) {
         requireMusicPermission();
-        lyricsAlignService.submitAlign(id, LoginUtils.getUserId(), isAdmin());
+        lyricsAlignService.submitAlign(id, LoginUtils.getUserId(), isAdmin(), engine);
         return R.ok(musicGenerationService.getRecord(id, LoginUtils.getUserId(), isAdmin()));
+    }
+
+    @Operation(summary = "默认对齐引擎：读取接口配置当前所选的歌词对齐引擎（whisperx/stars），供对齐时引擎选择弹窗默认值")
+    @GetMapping("/align-default-engine")
+    public R<String> alignDefaultEngine() {
+        requireMusicPermission();
+        return R.ok(lyricsAlignService.defaultEngine());
     }
 
     @Operation(summary = "重命名生成记录")
