@@ -15,11 +15,11 @@ public class MusicAutoGenTaskRequest {
     private String title;
     /** AI 聊天模型 ID（一键生成创作歌词/描述用），空用系统默认模型 */
     private Long chatModelId;
-    /** 歌曲主题（AI 创作输入，可空） */
+    /** 歌曲主题（AI 创作输入，可空；可多选「、」连接，触发时从所选随机挑一个；__random__=选项池随机） */
     private String theme;
-    /** 歌曲情绪（AI 创作输入，可空） */
+    /** 歌曲情绪（AI 创作输入，可空；可多选「、」连接，触发时从所选随机挑一个；__random__=选项池随机） */
     private String mood;
-    /** 音乐风格（AI 创作输入，也随生成保存进记录） */
+    /** 音乐风格（AI 创作输入，也随生成保存进记录；可多选「、」连接，触发时从所选随机挑一个；__random__=选项池随机） */
     private String style;
     /** 主导乐器（可多选，用「、」连接，AI 创作输入，可空） */
     private String instrument;

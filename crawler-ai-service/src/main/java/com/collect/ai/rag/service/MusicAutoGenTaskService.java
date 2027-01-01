@@ -258,37 +258,36 @@ public class MusicAutoGenTaskService {
         run.setLanguage(task.getLanguage());
         run.setProtocolId(task.getProtocolId());
         try {
-            // 「随机」选项解析：主题/情绪/风格存为 __random__ 哨兵时，触发时从选项池随机挑选一个
-            String theme = MusicCreativeOptions.resolveRandom(task.getTheme(), MusicCreativeOptions.THEMES);
-            String mood = MusicCreativeOptions.resolveRandom(task.getMood(), MusicCreativeOptions.MOODS);
-            String style = MusicCreativeOptions.resolveRandom(task.getStyle(), MusicCreativeOptions.STYLES);
+            // 「随机」/多选选项解析：__random__ 哨兵从选项池随机挑一个；多选（「、」连接）从所选选项随机挑一个
+            String theme = MusicCreativeOptions.resolveOne(task.getTheme(), MusicCreativeOptions.THEMES);
+            String mood = MusicCreativeOptions.resolveOne(task.getMood(), MusicCreativeOptions.MOODS);
+            String style = MusicCreativeOptions.resolveOne(task.getStyle(), MusicCreativeOptions.STYLES);
             run.setTheme(theme);
             run.setMood(mood);
             run.setStyle(style);
-            // 一键生成不产出歌词：歌词走单独歌词生成逻辑（与生成表单歌词按钮同口径：有内容仅改编编排、空则创作）
+            // 歌曲信息（名称/风格描述/推荐时长/歌词）一次性由 AI 生成，不分多次调用；
+            // AI 创作不以任务名称作歌曲名称参考（任务名仅作列表标签，误传会把歌曲名称/歌词带偏）；
+            // 任务预置歌词作为歌词参考（与生成表单「一键生成」同口径），留空由 AI 自由创作
             MusicAssistAllResponse assist = ragService.generateMusicAssistAll(
-                    task.getName(), theme, mood, task.getInstrument(),
-                    style, task.getPrompt(), null, task.getChatModelId(), false);
-            String lyrics = ragService.generateMusicAssistText(
-                    "lyrics", task.getName(), style,
-                    StringUtils.hasText(assist.getDescription()) ? assist.getDescription() : task.getPrompt(),
-                    task.getLyrics(), task.getChatModelId());
+                    null, theme, mood, task.getInstrument(),
+                    style, task.getPrompt(), task.getLyrics(), task.getChatModelId(), true);
+            // 歌曲标题：任务填写了标题则以填写的为准（不再用 AI 创作名称）；留空才用 AI 创作名称
+            String songName = StringUtils.hasText(task.getTitle()) ? task.getTitle() : assist.getName();
             run.setAiName(assist.getName());
             run.setAiDescription(assist.getDescription());
-            run.setAiLyrics(lyrics);
+            run.setAiLyrics(assist.getLyrics());
             run.setAiDurationSec(assist.getDurationSec());
             int seed = ThreadLocalRandom.current().nextInt(0, 2147483647);
             run.setSeed(seed);
             MusicGenerateRequest request = new MusicGenerateRequest();
-            // 歌曲标题：任务填写了标题则以填写的为准（不再用 AI 创作名称）；留空才用 AI 创作名称
-            request.setName(StringUtils.hasText(task.getTitle()) ? task.getTitle() : assist.getName());
+            request.setName(songName);
             request.setStyle(style);
-            // 主题/情绪继承任务选择（「随机」已解析为实际值），随生成记录保存
+            // 主题/情绪/风格继承任务选择（「随机」/多选已解析为实际值），随生成记录保存
             request.setTheme(theme);
             request.setMood(mood);
             // 风格描述：优先用 AI 创作结果，AI 未返回时回退任务的补充描述
             request.setPrompt(StringUtils.hasText(assist.getDescription()) ? assist.getDescription() : task.getPrompt());
-            request.setLyrics(lyrics);
+            request.setLyrics(assist.getLyrics());
             request.setDurationSec(task.getDurationSec() != null ? task.getDurationSec() : assist.getDurationSec());
             request.setLanguage(task.getLanguage());
             request.setProtocolId(task.getProtocolId());

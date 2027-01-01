@@ -1,11 +1,12 @@
 package com.collect.ai.rag.config;
 
 import java.util.List;
+import java.util.ArrayList;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 音乐自动生成任务的创作选项池（主题/情绪/风格）：镜像前端 AiMusic.vue 的
- * MUSIC_THEME_GROUPS / MUSIC_MOOD_GROUPS / MUSIC_STYLE_GROUPS，供任务触发时解析「随机」选项。
+ * MUSIC_THEME_GROUPS / MUSIC_MOOD_GROUPS / MUSIC_STYLE_GROUPS，供任务触发时解析「随机」/多选选项。
  *
  * <p>注意：这些列表与前端常量是两份镜像，新增/调整选项时请两端同步维护，
  * 否则「随机」可能选中前端下拉中不存在的选项。</p>
@@ -45,16 +46,34 @@ public final class MusicCreativeOptions {
     }
 
     /**
-     * 解析「随机」选项：值为 {@link #RANDOM} 哨兵时从选项池随机挑一个；
-     * 否则原样返回（空/普通值不变）。选项池为空时随机返回 null（避免把哨兵值传给 AI）。
+     * 解析创作选项值：{@link #RANDOM} 哨兵从选项池随机挑一个；
+     * 多选值（「、」连接，与乐器字段同约定）从所选选项随机挑一个；
+     * 单值/空原样返回。选项池为空时随机返回 null（避免把哨兵值传给 AI）。
      */
-    public static String resolveRandom(String value, List<String> pool) {
-        if (!RANDOM.equals(value)) {
-            return value;
-        }
-        if (pool == null || pool.isEmpty()) {
+    public static String resolveOne(String value, List<String> pool) {
+        if (value == null) {
             return null;
         }
-        return pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
+        String trimmed = value.trim();
+        if (RANDOM.equals(trimmed)) {
+            if (pool == null || pool.isEmpty()) {
+                return null;
+            }
+            return pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
+        }
+        if (!trimmed.contains("、")) {
+            return trimmed;
+        }
+        List<String> options = new ArrayList<>();
+        for (String option : trimmed.split("、")) {
+            String item = option.trim();
+            if (!item.isEmpty()) {
+                options.add(item);
+            }
+        }
+        if (options.isEmpty()) {
+            return trimmed;
+        }
+        return options.get(ThreadLocalRandom.current().nextInt(options.size()));
     }
 }

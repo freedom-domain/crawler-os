@@ -26,17 +26,17 @@ public class AiMusicAutoGenTask {
     private String title;
     /** AI 聊天模型 ID（一键生成创作歌词/描述用），NULL 用系统默认模型 */
     private Long chatModelId;
-    /** 歌曲主题（AI 创作输入，可空） */
+    /** 歌曲主题（AI 创作输入，可空；可多选「、」连接，触发时从所选随机挑一个；__random__=选项池随机） */
     private String theme;
-    /** 歌曲情绪（AI 创作输入，可空） */
+    /** 歌曲情绪（AI 创作输入，可空；可多选「、」连接，触发时从所选随机挑一个；__random__=选项池随机） */
     private String mood;
-    /** 音乐风格（AI 创作输入，也随生成保存进记录） */
+    /** 音乐风格（AI 创作输入，也随生成保存进记录；可多选「、」连接，触发时从所选随机挑一个；__random__=选项池随机） */
     private String style;
     /** 主导乐器（可多选，用「、」连接，AI 创作输入，可空） */
     private String instrument;
     /** 音乐风格描述（可选补充细节，AI 创作输入，可空） */
     private String prompt;
-    /** 任务预置歌词内容：触发时歌词生成与单独歌词生成同逻辑（有内容仅改编编排、空则 AI 创作） */
+    /** 任务预置歌词内容：触发时作为 AI 一次性创作的歌词参考（与生成表单「一键生成」同口径），留空由 AI 自由创作 */
     private String lyrics;
     /** 时长（秒），NULL 用 AI 推荐时长 */
     private Integer durationSec;

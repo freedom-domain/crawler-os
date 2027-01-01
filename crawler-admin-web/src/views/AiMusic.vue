@@ -572,6 +572,54 @@
       </template>
     </el-dialog>
 
+    <!-- 创作选项选择弹窗（自动生成任务 主题/情绪/风格）：交互与乐器选择器一致——分组 chips 点选、暂存编辑「确定」才应用；
+         「随机」（完整选项池）与具体选项互斥（后点者生效）：选具体选项=运行时从所选随机挑一个 -->
+    <el-dialog
+      v-model="creativeDialogVisible"
+      :title="`选择${CREATIVE_FIELD_LABELS[creativeField]}`"
+      width="min(720px, 92vw)"
+      top="6vh"
+      :close-on-click-modal="false"
+      append-to-body
+    >
+      <div class="instrument-dialog-body">
+        <div class="instrument-group">
+          <div class="instrument-group-label">随机</div>
+          <div class="instrument-options">
+            <button
+              type="button"
+              class="instrument-chip"
+              :class="{ 'instrument-chip--active': creativeDraft.includes(CREATIVE_RANDOM) }"
+              @click="toggleCreativeDraft(CREATIVE_RANDOM)"
+            >随机（完整选项池）</button>
+          </div>
+        </div>
+        <div v-for="group in creativeGroups" :key="group.label" class="instrument-group">
+          <div class="instrument-group-label">{{ group.label }}</div>
+          <div class="instrument-options">
+            <button
+              v-for="o in group.styles"
+              :key="o"
+              type="button"
+              class="instrument-chip"
+              :class="{ 'instrument-chip--active': creativeDraft.includes(o) }"
+              @click="toggleCreativeDraft(o)"
+            >{{ o }}</button>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <div class="instrument-dialog-footer">
+          <span class="instrument-dialog-count">已选 {{ creativeDraft.length }} 项</span>
+          <div class="instrument-dialog-actions">
+            <el-button @click="creativeDraft = []">清空</el-button>
+            <el-button @click="creativeDialogVisible = false">取消</el-button>
+            <el-button type="primary" @click="confirmCreativeSelection">确定</el-button>
+          </div>
+        </div>
+      </template>
+    </el-dialog>
+
     <el-drawer
       v-model="configDrawerVisible"
       direction="rtl"
@@ -838,7 +886,7 @@
       size="min(980px, 96vw)"
     >
       <div class="auto-gen-toolbar">
-        <span class="auto-gen-hint">任务到达生成间隔后，AI 据所选主题/情绪/风格/乐器自动创作并生成音乐（每次随机种子保证多样），结果出现在音乐列表</span>
+        <span class="auto-gen-hint">任务到达生成间隔后，AI 据所选主题/情绪/风格/乐器自动创作并生成音乐（主题/情绪/风格可多选，运行时从所选随机挑一个；「随机」=完整选项池随机；每次随机种子保证多样），结果出现在音乐列表</span>
         <el-button type="primary" :icon="FolderAdd" @click="openAutoGenForm()">新建任务</el-button>
       </div>
       <el-table :data="autoGenTasks" v-loading="autoGenLoading" stripe border size="small">
@@ -909,35 +957,47 @@
           </el-select>
           <div class="form-hint">用于 AI 一键生成创作歌词与风格描述</div>
         </el-form-item>
-        <el-row :gutter="12">
-          <el-col :span="12">
-            <el-form-item label="歌曲主题">
-              <el-select v-model="autoGenForm.theme" filterable clearable placeholder="选择主题，或留空" style="width: 100%">
-                <el-option :value="CREATIVE_RANDOM" label="随机" />
-                <el-option-group v-for="group in MUSIC_THEME_GROUPS" :key="group.label" :label="group.label">
-                  <el-option v-for="t in group.styles" :key="t" :label="t" :value="t" />
-                </el-option-group>
-              </el-select>
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="歌曲情绪">
-              <el-select v-model="autoGenForm.mood" filterable clearable placeholder="选择情绪，或留空" style="width: 100%">
-                <el-option :value="CREATIVE_RANDOM" label="随机" />
-                <el-option-group v-for="group in MUSIC_MOOD_GROUPS" :key="group.label" :label="group.label">
-                  <el-option v-for="m in group.styles" :key="m" :label="m" :value="m" />
-                </el-option-group>
-              </el-select>
-            </el-form-item>
-          </el-col>
-        </el-row>
+        <el-form-item label="歌曲主题">
+          <div class="instrument-picker" @click="openCreativeDialog('theme')">
+            <el-tag
+              v-for="t in autoGenForm.theme"
+              :key="t"
+              size="small"
+              closable
+              @close="removeCreativeValue('theme', t)"
+            >{{ formatCreativeValue(t) }}</el-tag>
+            <span v-if="!autoGenForm.theme.length" class="instrument-picker-placeholder">
+              点击选择主题（可多选），或留空
+            </span>
+          </div>
+        </el-form-item>
+        <el-form-item label="歌曲情绪">
+          <div class="instrument-picker" @click="openCreativeDialog('mood')">
+            <el-tag
+              v-for="m in autoGenForm.mood"
+              :key="m"
+              size="small"
+              closable
+              @close="removeCreativeValue('mood', m)"
+            >{{ formatCreativeValue(m) }}</el-tag>
+            <span v-if="!autoGenForm.mood.length" class="instrument-picker-placeholder">
+              点击选择情绪（可多选），或留空
+            </span>
+          </div>
+        </el-form-item>
         <el-form-item label="音乐风格">
-          <el-select v-model="autoGenForm.style" filterable clearable placeholder="选择音乐风格，或留空由描述决定" style="width: 100%">
-            <el-option :value="CREATIVE_RANDOM" label="随机" />
-            <el-option-group v-for="group in MUSIC_STYLE_GROUPS" :key="group.label" :label="group.label">
-              <el-option v-for="s in group.styles" :key="s" :label="s" :value="s" />
-            </el-option-group>
-          </el-select>
+          <div class="instrument-picker" @click="openCreativeDialog('style')">
+            <el-tag
+              v-for="s in autoGenForm.style"
+              :key="s"
+              size="small"
+              closable
+              @close="removeCreativeValue('style', s)"
+            >{{ formatCreativeValue(s) }}</el-tag>
+            <span v-if="!autoGenForm.style.length" class="instrument-picker-placeholder">
+              点击选择音乐风格（可多选），或留空由描述决定
+            </span>
+          </div>
         </el-form-item>
         <el-form-item label="乐器">
           <div class="instrument-picker" @click="openInstrumentDialog('autoGen')">
@@ -957,7 +1017,7 @@
           <el-input v-model="autoGenForm.prompt" type="textarea" :rows="3" placeholder="可选：补充情绪、意境、乐器、节奏等细节（主题/情绪/风格/乐器/描述至少填一项）" maxlength="2000" />
         </el-form-item>
         <el-form-item label="歌词">
-          <el-input v-model="autoGenForm.lyrics" type="textarea" :rows="4" placeholder="可选：预置歌词内容；填写后触发时 AI 仅改编编排（文字不变），留空由 AI 创作新歌词" />
+          <el-input v-model="autoGenForm.lyrics" type="textarea" :rows="4" placeholder="可选：预置歌词内容（作为 AI 创作的歌词参考）；留空由 AI 自由创作歌词" />
         </el-form-item>
         <el-row :gutter="12">
           <el-col :span="12">
@@ -2527,6 +2587,52 @@ const formatLanguage = (lang?: string | null) => {
 const CREATIVE_RANDOM = '__random__'
 /** 创作选项展示：哨兵值显示为「随机」 */
 const formatCreativeValue = (v?: string | null) => (!v ? '' : v === CREATIVE_RANDOM ? '随机' : v)
+/** 主题/情绪/风格存储值 → 表单多选数组（「、」连接的多选/哨兵/空） */
+const parseCreativeSelection = (v?: string | null) =>
+  (!v ? [] : v === CREATIVE_RANDOM ? [CREATIVE_RANDOM] : v.split('、').filter(Boolean))
+/** 表单多选数组 → 主题/情绪/风格存储值：空=未设置，哨兵优先（与具体选项互斥），多选「、」连接（与乐器同约定） */
+const joinCreativeSelection = (values: string[]) =>
+  (!values.length ? '' : values.includes(CREATIVE_RANDOM) ? CREATIVE_RANDOM : values.join('、'))
+
+/* ---- 创作选项选择弹窗（主题/情绪/风格）：交互与乐器选择器一致（分组 chips 点选、暂存「确定」才应用） ---- */
+/** 当前编辑的字段、弹窗显隐与暂存草稿 */
+const creativeDialogVisible = ref(false)
+const creativeField = ref<'theme' | 'mood' | 'style'>('theme')
+const creativeDraft = ref<string[]>([])
+const CREATIVE_FIELD_LABELS: Record<'theme' | 'mood' | 'style', string> = { theme: '歌曲主题', mood: '歌曲情绪', style: '音乐风格' }
+const creativeGroups = computed(() =>
+  creativeField.value === 'theme' ? MUSIC_THEME_GROUPS
+    : creativeField.value === 'mood' ? MUSIC_MOOD_GROUPS
+    : MUSIC_STYLE_GROUPS)
+
+const openCreativeDialog = (field: 'theme' | 'mood' | 'style') => {
+  creativeField.value = field
+  creativeDraft.value = [...autoGenForm.value[field]]
+  creativeDialogVisible.value = true
+}
+
+/** chips 点选：「随机」与具体选项互斥（后点者生效）——点「随机」仅保留随机；点具体选项去掉随机后加入 */
+const toggleCreativeDraft = (name: string) => {
+  const idx = creativeDraft.value.indexOf(name)
+  if (idx >= 0) {
+    creativeDraft.value.splice(idx, 1)
+    return
+  }
+  creativeDraft.value = name === CREATIVE_RANDOM
+    ? [CREATIVE_RANDOM]
+    : [...creativeDraft.value.filter((v) => v !== CREATIVE_RANDOM), name]
+}
+
+const confirmCreativeSelection = () => {
+  autoGenForm.value[creativeField.value] = [...creativeDraft.value]
+  creativeDialogVisible.value = false
+}
+
+/** picker 盒移除单个选项（与 removeInstrument 同语义） */
+const removeCreativeValue = (field: 'theme' | 'mood' | 'style', value: string) => {
+  const idx = autoGenForm.value[field].indexOf(value)
+  if (idx >= 0) autoGenForm.value[field].splice(idx, 1)
+}
 /** 主题/情绪/风格三维展示：与表头逐位对应，空值显示「—」；全空时回退 fallback（如任务风格描述），仍空则「—」 */
 const formatCreativeTrio = (theme?: string | null, mood?: string | null, style?: string | null, fallback?: string | null) => {
   if (!theme && !mood && !style) return fallback || '—'
@@ -2544,9 +2650,9 @@ const autoGenForm = ref({
   name: '',
   title: '',
   chatModelId: '',
-  theme: '',
-  mood: '',
-  style: '',
+  theme: [] as string[],
+  mood: [] as string[],
+  style: [] as string[],
   instruments: [] as string[],
   prompt: '',
   lyrics: '',
@@ -2581,9 +2687,9 @@ const openAutoGenForm = (task?: any) => {
         name: task.name || '',
         title: task.title || '',
         chatModelId: task.chatModelId != null ? String(task.chatModelId) : '',
-        theme: task.theme || '',
-        mood: task.mood || '',
-        style: task.style || '',
+        theme: parseCreativeSelection(task.theme),
+        mood: parseCreativeSelection(task.mood),
+        style: parseCreativeSelection(task.style),
         instruments: task.instrument ? task.instrument.split('、') : [],
         prompt: task.prompt || '',
         lyrics: task.lyrics || '',
@@ -2597,9 +2703,9 @@ const openAutoGenForm = (task?: any) => {
         name: '',
         title: '',
         chatModelId: '',
-        theme: '',
-        mood: '',
-        style: '',
+        theme: [],
+        mood: [],
+        style: [],
         instruments: [],
         prompt: '',
         lyrics: '',
@@ -2615,7 +2721,7 @@ const openAutoGenForm = (task?: any) => {
 const saveAutoGenTask = async () => {
   const { theme, mood, style, instruments, prompt } = autoGenForm.value
   // 与 AI 一键生成校验一致：主题/情绪/风格/乐器/风格描述至少其一
-  if (!theme.trim() && !mood.trim() && !style.trim() && !instruments.length && !prompt.trim()) {
+  if (!theme.length && !mood.length && !style.length && !instruments.length && !prompt.trim()) {
     ElMessage.warning('请选择主题/情绪/乐器/风格或输入风格描述')
     return
   }
@@ -2625,9 +2731,9 @@ const saveAutoGenTask = async () => {
       name: autoGenForm.value.name.trim() || undefined,
       title: autoGenForm.value.title.trim() || undefined,
       chatModelId: autoGenForm.value.chatModelId || undefined,
-      theme: theme.trim() || undefined,
-      mood: mood.trim() || undefined,
-      style: style.trim() || undefined,
+      theme: joinCreativeSelection(theme) || undefined,
+      mood: joinCreativeSelection(mood) || undefined,
+      style: joinCreativeSelection(style) || undefined,
       instrument: instruments.length ? instruments.join('、') : undefined,
       prompt: prompt.trim() || undefined,
       lyrics: autoGenForm.value.lyrics.trim() || undefined,
