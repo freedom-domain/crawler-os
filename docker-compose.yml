@@ -217,10 +217,11 @@ services:
     container_name: crawler-ai-service
     restart: always
     volumes:
-      # STARS 歌词对齐音频共享目录：后端把从 MinIO 下载的待对齐音频写入此目录（宿主路径与容器内路径一致），
-      # STARS 容器经其挂载读取（宿主 /mnt/local/docker/stars → 容器 /data，即容器内 /data/music）；
-      # 对应 app.ai.stars.music-dir（后端写入）与 app.ai.stars.remote-music-dir（STARS 容器内路径）
-      - /mnt/local/docker/stars/music:/mnt/local/docker/stars/music
+      # STARS 歌词对齐音频共享目录：后端把从 MinIO 下载的待对齐音频写入此目录（宿主路径与容器内路径一致）。
+      # 挂载覆盖整个 stars 目录（而非仅 music 子目录）：音频共享目录（music-dir）可配置为其下任意子目录
+      # （如 /mnt/local/docker/stars/music-prod）；STARS 容器挂载宿主 /mnt/local/docker/stars → 容器 /data，
+      # 故两个配置须一一对应：music-dir=<宿主子目录路径>、remote-music-dir=/data/<同名子目录>
+      - /mnt/local/docker/stars:/mnt/local/docker/stars
     environment:
       NACOS_ADDR: nacos:8848
       NACOS_NAMESPACE: crawler-default
