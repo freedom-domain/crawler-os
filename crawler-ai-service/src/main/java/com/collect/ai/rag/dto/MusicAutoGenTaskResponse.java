@@ -17,6 +17,8 @@ public class MusicAutoGenTaskResponse {
     private String instrument;
     private String prompt;
     private String lyrics;
+    /** 歌词模式（预置歌词时生效）：ARRANGE=文字不变、AI 仅改编排；REWRITE=文字作参考、AI 生成新内容并编排 */
+    private String lyricsMode;
     private Integer durationSec;
     private String language;
     private Long protocolId;

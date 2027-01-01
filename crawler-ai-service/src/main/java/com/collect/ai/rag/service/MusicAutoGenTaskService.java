@@ -37,8 +37,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>触发时先调用 {@link RagService#generateMusicAssistAll} 由 AI 据任务的选择参数
  * （主题/情绪/风格/乐器/描述）创作歌曲名称/风格描述/推荐时长，再传给 {@link MusicGenerationService#generate}
- * 生成音乐；任务预置歌词时歌词内容不再由 AI 重新生成——仅改编排（文字保持不变，
- * 走 {@link RagService#generateMusicAssistText} 歌词编排逻辑），留空才由 AI 自由创作歌词；
+ * 生成音乐；预置歌词的处理有两种模式（lyricsMode，仅填写了预置歌词时生效）：
+ * ARRANGE=文字保持不变、AI 仅改编排（走 {@link RagService#generateMusicAssistText} 歌词编排逻辑）；
+ * REWRITE=文字作参考、AI 生成新内容并编排；留空才由 AI 自由创作歌词；
  * 生成记录归属任务创建者（user_id），每次触发使用随机种子保证结果多样。
  * 单个任务触发失败只记录日志、不影响其它任务。</p>
  */
@@ -60,6 +61,10 @@ public class MusicAutoGenTaskService {
     /** 运行记录结果 */
     private static final String RUN_SUCCESS = "SUCCESS";
     private static final String RUN_FAILED = "FAILED";
+    /** 歌词模式：文字保持不变、AI 仅改编排（预置歌词时，默认） */
+    private static final String LYRICS_MODE_ARRANGE = "ARRANGE";
+    /** 歌词模式：文字作参考、AI 生成新内容并编排（预置歌词时） */
+    private static final String LYRICS_MODE_REWRITE = "REWRITE";
 
     private final AiMusicAutoGenTaskMapper taskMapper;
     private final AiMusicAutoGenTaskRunMapper runMapper;
@@ -267,19 +272,22 @@ public class MusicAutoGenTaskService {
             run.setTheme(theme);
             run.setMood(mood);
             run.setStyle(style);
-            // 任务预置歌词时歌词内容不再重新生成：仅改编排（文字保持不变，只调整段落结构/行序/
-            // 重复/断句，与生成表单「AI 生成歌词」严格模式同口径）；留空才由 AI 自由创作歌词
+            // 预置歌词处理模式（仅填写了预置歌词时生效）：ARRANGE=文字保持不变、AI 仅改编排；
+            // REWRITE=文字作参考、AI 生成新内容；留空由 AI 自由创作
             boolean presetLyrics = StringUtils.hasText(task.getLyrics());
-            // 歌曲信息（名称/风格描述/推荐时长）一次性由 AI 生成；AI 创作不以任务名称作歌曲名称参考
-            // （任务名仅作列表标签，误传会把歌曲名称带偏）；预置歌词仅作创作参考（名称/描述/时长口径），
-            // 不输出歌词字段，歌词走下方单独的编排调用
+            boolean lyricsRewrite = presetLyrics && LYRICS_MODE_REWRITE.equals(task.getLyricsMode());
+            // 歌曲信息（名称/风格描述/推荐时长/歌词）一次性由 AI 生成；AI 创作不以任务名称作歌曲名称参考
+            // （任务名仅作列表标签，误传会把歌曲名称带偏）；预置歌词 REWRITE 模式作为歌词创作参考
+            // （与生成表单「一键生成」同口径），ARRANGE 模式仅作名称/描述/时长参考（不输出歌词字段，
+            // 歌词走下方单独的编排调用）
             MusicAssistAllResponse assist = ragService.generateMusicAssistAll(
                     null, theme, mood, task.getInstrument(),
-                    style, task.getPrompt(), task.getLyrics(), task.getChatModelId(), !presetLyrics);
+                    style, task.getPrompt(), task.getLyrics(), task.getChatModelId(), !presetLyrics || lyricsRewrite);
             // 歌曲标题：任务填写了标题则以填写的为准（不再用 AI 创作名称）；留空才用 AI 创作名称
             String songName = StringUtils.hasText(task.getTitle()) ? task.getTitle() : assist.getName();
-            // 歌词：预置歌词走编排调用（文字不变，仅改编排）；否则用 assistAll 创作的歌词
-            String lyrics = presetLyrics
+            // 歌词：预置歌词 + ARRANGE 模式 → 编排调用（文字不变，仅改编排，与生成表单「AI 生成歌词」
+            // 严格模式同口径）；预置歌词 + REWRITE 模式 → assistAll 据参考创作的新内容；无歌词 → AI 自由创作
+            String lyrics = (presetLyrics && !lyricsRewrite)
                     ? ragService.generateMusicAssistText("lyrics", songName, style,
                             StringUtils.hasText(assist.getDescription()) ? assist.getDescription() : task.getPrompt(),
                             task.getLyrics(), task.getChatModelId())
@@ -334,6 +342,10 @@ public class MusicAutoGenTaskService {
         if (name.length() > MAX_NAME_LENGTH) {
             throw new BizException("任务名称不能超过 " + MAX_NAME_LENGTH + " 个字符");
         }
+        String lyricsMode = request.getLyricsMode() == null ? "" : request.getLyricsMode().trim();
+        if (!lyricsMode.isEmpty() && !LYRICS_MODE_ARRANGE.equals(lyricsMode) && !LYRICS_MODE_REWRITE.equals(lyricsMode)) {
+            throw new BizException("歌词模式不合法");
+        }
         int interval = request.getIntervalMin() == null ? 0 : request.getIntervalMin();
         if (interval < MIN_INTERVAL_MIN || interval > MAX_INTERVAL_MIN) {
             throw new BizException("生成间隔必须在 " + MIN_INTERVAL_MIN + " 分钟到 " + MAX_INTERVAL_MIN + " 分钟（1 周）之间");
@@ -350,6 +362,7 @@ public class MusicAutoGenTaskService {
         task.setInstrument(trimToNull(request.getInstrument()));
         task.setPrompt(trimToNull(request.getPrompt()));
         task.setLyrics(trimToNull(request.getLyrics()));
+        task.setLyricsMode(normalizeLyricsMode(request.getLyricsMode()));
         task.setDurationSec(request.getDurationSec());
         task.setLanguage(request.getLanguage());
         task.setProtocolId(request.getProtocolId());
@@ -363,6 +376,12 @@ public class MusicAutoGenTaskService {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /** 歌词模式归一化：空/未知值回退 ARRANGE（文字保持不变、AI 仅改编排） */
+    private static String normalizeLyricsMode(String value) {
+        String mode = value == null ? "" : value.trim().toUpperCase();
+        return LYRICS_MODE_REWRITE.equals(mode) ? LYRICS_MODE_REWRITE : LYRICS_MODE_ARRANGE;
     }
 
     private AiMusicAutoGenTask requireTask(Long id, Long userId) {
@@ -388,6 +407,7 @@ public class MusicAutoGenTaskService {
         response.setInstrument(task.getInstrument());
         response.setPrompt(task.getPrompt());
         response.setLyrics(task.getLyrics());
+        response.setLyricsMode(normalizeLyricsMode(task.getLyricsMode()));
         response.setDurationSec(task.getDurationSec());
         response.setLanguage(task.getLanguage());
         response.setProtocolId(task.getProtocolId());

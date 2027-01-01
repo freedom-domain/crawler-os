@@ -922,6 +922,7 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="runs" :icon="Document">运行记录</el-dropdown-item>
+                  <el-dropdown-item command="copy" :icon="CopyDocument">复制</el-dropdown-item>
                   <el-dropdown-item command="delete" :icon="Delete" divided class="is-danger">删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -1017,7 +1018,19 @@
           <el-input v-model="autoGenForm.prompt" type="textarea" :rows="3" placeholder="可选：补充情绪、意境、乐器、节奏等细节（主题/情绪/风格/乐器/描述至少填一项）" maxlength="2000" />
         </el-form-item>
         <el-form-item label="歌词">
-          <el-input v-model="autoGenForm.lyrics" type="textarea" :rows="4" placeholder="可选：预置歌词内容（歌词不再重新生成，AI 仅改编排：段落结构/行序/重复/断句，文字保持不变）；留空由 AI 自由创作歌词" />
+          <el-input
+            v-model="autoGenForm.lyrics"
+            type="textarea"
+            :rows="4"
+            :placeholder="autoGenForm.lyricsMode === 'REWRITE'
+              ? '可选：预置歌词内容（文字作参考，AI 生成新内容并编排）；留空由 AI 自由创作歌词'
+              : '可选：预置歌词内容（歌词不再重新生成，AI 仅改编排：段落结构/行序/重复/断句，文字保持不变）；留空由 AI 自由创作歌词'" />
+          <!-- 歌词模式（仅填写预置歌词时生效）：ARRANGE=文字不变、AI 仅编排；REWRITE=文字作参考、AI 生成新内容并编排 -->
+          <el-radio-group v-model="autoGenForm.lyricsMode" class="lyrics-mode-group">
+            <el-radio value="ARRANGE">文字不变，AI 仅编排</el-radio>
+            <el-radio value="REWRITE">文字作参考，AI 生成新内容</el-radio>
+          </el-radio-group>
+          <div class="form-hint">歌词模式仅在填写了预置歌词时生效；歌词留空时均由 AI 自由创作</div>
         </el-form-item>
         <el-row :gutter="12">
           <el-col :span="12">
@@ -2121,26 +2134,39 @@ const formatBatchDone = (action: string, names: any[]) => {
   return `${labels.length} 首歌曲${action}：${shown}${labels.length > 3 ? ' 等' : ''}`
 }
 
+/** 轮询在途标记：后端繁忙时详情请求可能慢于轮询间隔，上一轮未返回则跳过本轮，
+ *  避免两轮快照重叠把同一条记录重复处理（重复弹「生成完成」） */
+let pollPendingInFlight = false
+
 const pollPendingRecords = async () => {
+  if (pollPendingInFlight) return
+  pollPendingInFlight = true
   const completed: any[] = []
-  await Promise.all([...pendingRecordIds].map(async (id) => {
-    try {
-      const res: any = await musicHistoryDetail(id)
-      const data = res?.data
-      if (data && !isPendingStatus(data.status)) {
-        pendingRecordIds.delete(id)
-        completed.push(data)
-        handleGeneratedTrack(data)
+  try {
+    await Promise.all([...pendingRecordIds].map(async (id) => {
+      try {
+        const res: any = await musicHistoryDetail(id)
+        // 请求返回后复查记录是否仍在跟踪：已被其它轮次处理过则跳过，确保每条记录只完成提示一次
+        if (!pendingRecordIds.has(id)) return
+        const data = res?.data
+        if (data && !isPendingStatus(data.status)) {
+          pendingRecordIds.delete(id)
+          completed.push(data)
+          handleGeneratedTrack(data)
+        }
+      } catch (e: any) {
+        if (!pendingRecordIds.has(id)) return
+        // 仅当记录已不存在时结束（生成失败被清理或用户取消）；网络抖动等临时错误继续轮询
+        if (String(e?.message || '').includes('不存在')) {
+          pendingRecordIds.delete(id)
+          ElMessage.warning('生成任务已结束（失败或已取消）')
+          void loadData()
+        }
       }
-    } catch (e: any) {
-      // 仅当记录已不存在时结束（生成失败被清理或用户取消）；网络抖动等临时错误继续轮询
-      if (String(e?.message || '').includes('不存在')) {
-        pendingRecordIds.delete(id)
-        ElMessage.warning('生成任务已结束（失败或已取消）')
-        void loadData()
-      }
-    }
-  }))
+    }))
+  } finally {
+    pollPendingInFlight = false
+  }
   // 同一轮轮询内的完成聚合提示：多首同时完成只弹一条汇总
   if (completed.length) {
     ElMessage.success(formatBatchDone('生成完成', completed.map((r) => r.name)))
@@ -2683,6 +2709,8 @@ const autoGenForm = ref({
   instruments: [] as string[],
   prompt: '',
   lyrics: '',
+  /** 歌词模式（预置歌词时生效）：ARRANGE=文字不变、AI 仅编排；REWRITE=文字作参考、AI 生成新内容并编排 */
+  lyricsMode: 'ARRANGE',
   durationSec: undefined as number | undefined,
   intervalMin: 60,
   language: 'auto',
@@ -2707,11 +2735,14 @@ const loadAutoGenTasks = async () => {
   }
 }
 
-const openAutoGenForm = (task?: any) => {
-  autoGenEditingId.value = task?.id ?? null
+/** 打开新建/编辑任务表单；asCopy=true 为复制：以新建方式打开（不编辑源任务），预填全部配置、名称加「 副本」后缀，确认后保存 */
+const openAutoGenForm = (task?: any, asCopy = false) => {
+  autoGenEditingId.value = asCopy ? null : (task?.id ?? null)
   autoGenForm.value = task
     ? {
-        name: task.name || '',
+        name: asCopy
+          ? (task.name ? `${String(task.name).trim().slice(0, 125)} 副本` : '')
+          : (task.name || ''),
         title: task.title || '',
         chatModelId: task.chatModelId != null ? String(task.chatModelId) : '',
         theme: parseCreativeSelection(task.theme),
@@ -2720,6 +2751,7 @@ const openAutoGenForm = (task?: any) => {
         instruments: task.instrument ? task.instrument.split('、') : [],
         prompt: task.prompt || '',
         lyrics: task.lyrics || '',
+        lyricsMode: task.lyricsMode === 'REWRITE' ? 'REWRITE' : 'ARRANGE',
         durationSec: task.durationSec ?? undefined,
         intervalMin: task.intervalMin ?? 60,
         language: task.language || 'auto',
@@ -2736,6 +2768,7 @@ const openAutoGenForm = (task?: any) => {
         instruments: [],
         prompt: '',
         lyrics: '',
+        lyricsMode: 'ARRANGE',
         durationSec: undefined,
         intervalMin: 60,
         language: 'auto',
@@ -2764,6 +2797,7 @@ const saveAutoGenTask = async () => {
       instrument: instruments.length ? instruments.join('、') : undefined,
       prompt: prompt.trim() || undefined,
       lyrics: autoGenForm.value.lyrics.trim() || undefined,
+      lyricsMode: autoGenForm.value.lyricsMode,
       durationSec: autoGenForm.value.durationSec,
       language: autoGenForm.value.language.trim() || undefined,
       protocolId: autoGenForm.value.protocolId,
@@ -2885,10 +2919,12 @@ const protocolLabel = (id?: number | null) => {
   return p?.name || `ID ${id}`
 }
 
-/** 任务操作下拉菜单命令分发（运行记录/删除；编辑已提升为行内按钮） */
+/** 任务操作下拉菜单命令分发（运行记录/复制/删除；编辑已提升为行内按钮） */
 const handleAutoGenTaskCommand = (command: string, task: any) => {
   if (command === 'runs') {
     openRunRecords(task)
+  } else if (command === 'copy') {
+    openAutoGenForm(task, true)
   } else if (command === 'delete') {
     removeAutoGenTask(task)
   }
@@ -2927,6 +2963,9 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* 任务表单歌词模式单选组：独占一行（位于歌词输入框下方） */
+.lyrics-mode-group { width: 100%; margin-top: 8px; }
 
 /* 历史工具栏左侧筛选组：关键字输入 + 风格下拉（间距放宽，避免挨太近） */
 .history-toolbar-filters {

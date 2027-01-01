@@ -36,8 +36,10 @@ public class AiMusicAutoGenTask {
     private String instrument;
     /** 音乐风格描述（可选补充细节，AI 创作输入，可空） */
     private String prompt;
-    /** 任务预置歌词内容：触发时歌词内容不再重新生成——AI 仅改编排（文字保持不变，只调整段落结构/行序/重复/断句）；留空由 AI 自由创作歌词 */
+    /** 任务预置歌词内容（留空由 AI 自由创作歌词） */
     private String lyrics;
+    /** 歌词模式（预置歌词时生效）：ARRANGE=文字保持不变、AI 仅改编排（段落结构/行序/重复/断句）；REWRITE=文字作参考、AI 生成新内容并编排 */
+    private String lyricsMode;
     /** 时长（秒），NULL 用 AI 推荐时长 */
     private Integer durationSec;
     /** 歌词语言代码，NULL 按所选模型默认 */
