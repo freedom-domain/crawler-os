@@ -381,7 +381,13 @@ public class LyricsAlignService {
         }
         String responseBody = response.body() == null ? "" : response.body();
         if (response.statusCode() != 200) {
-            throw new BizException(describeStarsError(response.statusCode(), responseBody));
+            String message = describeStarsError(response.statusCode(), responseBody);
+            // wav_fn not found 多为「STARS 容器音频目录」误填宿主路径：wav_fn 须为 STARS 容器内挂载视角
+            if (responseBody.contains("wav_fn not found")) {
+                message += "；wav_fn 须为 STARS 容器内挂载视角的路径（如 /data/music-prod/…），当前值疑似宿主路径："
+                        + "请将「STARS 容器音频目录」填为 STARS 容器内对应挂载路径（宿主 /mnt/local/docker/stars/<子目录> ↔ 容器 /data/<子目录>）";
+            }
+            throw new BizException(message);
         }
         try {
             return objectMapper.readTree(responseBody);

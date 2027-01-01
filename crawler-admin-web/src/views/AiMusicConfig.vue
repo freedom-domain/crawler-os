@@ -71,7 +71,7 @@
             </el-form-item>
             <el-form-item label="STARS 容器音频目录">
               <el-input v-model="form.starsRemoteMusicDir" maxlength="512" clearable placeholder="/data/music" />
-              <small class="field-hint">上述目录在 STARS 容器内可见的路径（STARS 只接受容器内 /mnt 或 /data 下的音频路径）</small>
+              <small class="field-hint">上述目录为 STARS 容器内可见的挂载路径（只接受容器内 /mnt 或 /data 下路径），须与共享目录经 STARS 容器挂载一一对应：宿主 /mnt/local/docker/stars/&lt;子目录&gt; ↔ 容器 /data/&lt;子目录&gt;（如共享目录 /mnt/local/docker/stars/music-prod → 此处 /data/music-prod）；误填宿主路径会报 wav_fn not found</small>
             </el-form-item>
           </div>
         </el-tab-pane>
