@@ -1097,8 +1097,9 @@ onUnmounted(() => {
 }
 /* ===== 纯黑指挥台视觉 ===== */
 html[data-theme="black"] .dashboard-page {
-  --dc-bg: #000000;
-  --dc-panel: linear-gradient(180deg, rgba(10, 10, 10, .88), rgba(5, 5, 5, .92));
+  /* 背景族同深蓝主题的藏青黑（青绿霓虹/线条/扫光保持纯黑风格） */
+  --dc-bg: #151517;
+  --dc-panel: linear-gradient(180deg, rgba(27, 27, 28, .88), rgba(21, 21, 23, .92));
   --dc-line: rgba(114, 224, 200, .14);
   --dc-line-soft: rgba(114, 224, 200, .08);
   --dc-line-strong: rgba(114, 224, 200, .28);
@@ -1122,16 +1123,16 @@ html[data-theme="black"] .dashboard-page {
   --dc-page-bg:
     radial-gradient(ellipse 70% 46% at 88% -8%, rgba(15, 159, 154, .16), transparent),
     radial-gradient(ellipse 56% 40% at -8% 108%, rgba(94, 182, 224, .09), transparent),
-    linear-gradient(180deg, #050505 0%, var(--dc-bg) 100%);
+    linear-gradient(180deg, #101012 0%, var(--dc-bg) 100%);
   --dc-grid: rgba(114, 224, 200, .05);
-  --dc-hero-bg: linear-gradient(120deg, #050505 0%, #0f0f0f 55%, #141414 100%);
+  --dc-hero-bg: linear-gradient(120deg, #151517 0%, #1d1d1f 55%, #232326 100%);
   --dc-hero-glow:
     radial-gradient(circle at 84% 130%, rgba(114, 224, 200, .14), transparent 46%),
     radial-gradient(circle at 6% -50%, rgba(94, 182, 224, .1), transparent 42%);
   --dc-sweep: linear-gradient(100deg, transparent, rgba(114, 224, 200, .06) 45%, rgba(114, 224, 200, .12) 50%, rgba(114, 224, 200, .06) 55%, transparent);
   --dc-sweep-strong: conic-gradient(from 0deg, rgba(114, 224, 200, .3), rgba(114, 224, 200, .06) 62deg, transparent 90deg);
-  --dc-card-bg: linear-gradient(180deg, rgba(12, 12, 12, .88), rgba(6, 6, 6, .92));
-  --dc-radar-core: radial-gradient(circle at 50% 32%, #0f0f0f, #050505 72%);
+  --dc-card-bg: linear-gradient(180deg, rgba(27, 27, 28, .88), rgba(23, 23, 25, .92));
+  --dc-radar-core: radial-gradient(circle at 50% 32%, #1d1d1f, #151517 72%);
   --dc-shadow: 0 18px 40px rgba(0, 0, 0, .65);
   --dc-shadow-soft: 0 10px 26px rgba(0, 0, 0, .5);
   --st-primary: #72e0c8;
@@ -1140,6 +1141,52 @@ html[data-theme="black"] .dashboard-page {
   --st-warning: #e0b05e;
   --st-info: #8fa3b8;
   --st-zero: #44606e;
+}
+/* ===== 深蓝指挥台视觉（1Panel 风格暗蓝管理台）===== */
+html[data-theme="navy"] .dashboard-page {
+  --dc-bg: #141a26;
+  --dc-panel: linear-gradient(180deg, rgba(26, 33, 46, .88), rgba(20, 26, 38, .92));
+  --dc-line: rgba(148, 163, 184, .16);
+  --dc-line-soft: rgba(148, 163, 184, .09);
+  --dc-line-strong: rgba(148, 163, 184, .3);
+  --dc-text: #e8edf5;
+  --dc-text-dim: #a7b4c8;
+  --dc-text-mute: #6b7890;
+  --dc-text-bright: #ffffff;
+  --dc-neon: #7db4ff;
+  --dc-neon-hover: #a3c8ff;
+  --dc-neon-text: #dceaff;
+  --dc-neon-soft: rgba(96, 165, 250, .1);
+  --dc-neon-faint: rgba(96, 165, 250, .04);
+  --dc-neon-glow: rgba(96, 165, 250, .2);
+  --dc-neon-glow-strong: rgba(96, 165, 250, .8);
+  --dc-teal: #2b7fff;
+  --dc-teal-soft: rgba(96, 165, 250, .14);
+  --dc-blue: #5eb6e0;
+  --dc-amber: #e0b05e;
+  --dc-coral: #f08a72;
+  --dc-violet: #a99bf0;
+  --dc-page-bg:
+    radial-gradient(ellipse 70% 46% at 88% -8%, rgba(37, 99, 235, .18), transparent),
+    radial-gradient(ellipse 56% 40% at -8% 108%, rgba(94, 182, 224, .1), transparent),
+    linear-gradient(180deg, #10161f 0%, var(--dc-bg) 100%);
+  --dc-grid: rgba(148, 163, 184, .06);
+  --dc-hero-bg: linear-gradient(120deg, #141a26 0%, #182130 55%, #1c2637 100%);
+  --dc-hero-glow:
+    radial-gradient(circle at 84% 130%, rgba(96, 165, 250, .16), transparent 46%),
+    radial-gradient(circle at 6% -50%, rgba(94, 182, 224, .12), transparent 42%);
+  --dc-sweep: linear-gradient(100deg, transparent, rgba(96, 165, 250, .07) 45%, rgba(96, 165, 250, .14) 50%, rgba(96, 165, 250, .07) 55%, transparent);
+  --dc-sweep-strong: conic-gradient(from 0deg, rgba(96, 165, 250, .32), rgba(96, 165, 250, .07) 62deg, transparent 90deg);
+  --dc-card-bg: linear-gradient(180deg, rgba(26, 33, 46, .88), rgba(18, 24, 34, .92));
+  --dc-radar-core: radial-gradient(circle at 50% 32%, #182130, #141a26 72%);
+  --dc-shadow: 0 18px 40px rgba(5, 10, 20, .6);
+  --dc-shadow-soft: 0 10px 26px rgba(5, 10, 20, .45);
+  --st-primary: #7db4ff;
+  --st-success: #5fd39a;
+  --st-danger: #f08a72;
+  --st-warning: #e0b05e;
+  --st-info: #8fa3b8;
+  --st-zero: #3d4a63;
 }
 .dashboard-page::before {
   content: '';

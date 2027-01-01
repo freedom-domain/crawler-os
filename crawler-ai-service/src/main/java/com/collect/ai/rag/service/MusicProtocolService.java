@@ -14,11 +14,13 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 音乐生成模型（协议档案）管理：各接口风格（acestep15/ace）的模型名称与启用状态增删改查，
@@ -91,6 +93,18 @@ public class MusicProtocolService {
                 .orderByAsc(AiMusicProtocol::getId));
         Map<Long, String> providerNames = providerNames(protocols);
         return protocols.stream().map(protocol -> toResponse(protocol, providerNames)).toList();
+    }
+
+    /** 批量按档案 ID 查名称（生成记录显示模型名用，列表避免逐行查库）；空 ID 忽略，无命中返回空 Map */
+    public Map<Long, String> namesByIds(Collection<Long> ids) {
+        List<Long> distinct = ids == null ? List.of()
+                : ids.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            return Map.of();
+        }
+        return protocolMapper.selectList(new LambdaQueryWrapper<AiMusicProtocol>()
+                        .in(AiMusicProtocol::getId, distinct))
+                .stream().collect(Collectors.toMap(AiMusicProtocol::getId, AiMusicProtocol::getName));
     }
 
     /** 解析本次生成的协议：protocolId 空取第一个启用档案（按排序）；指定时必须存在且启用。 */

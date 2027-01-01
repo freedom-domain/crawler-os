@@ -119,7 +119,6 @@
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="download" :icon="Download" :disabled="isPendingStatus(row.status)">下载音频</el-dropdown-item>
-                    <el-dropdown-item v-if="row.lyrics" command="lyrics" :icon="Document">歌词</el-dropdown-item>
                     <el-dropdown-item v-if="row.lyrics && !isPendingStatus(row.status)" command="align" :icon="MagicStick"
                       :disabled="row.alignStatus === 'ALIGNING'">
                       {{ row.alignStatus === 'ALIGNING' ? '歌词对齐中…' : row.lyricsAligned ? '重新对齐歌词' : '歌词对齐' }}
@@ -148,58 +147,6 @@
         @change="loadData"
       />
     </el-card>
-
-    <!-- 歌词预览抽屉：原始歌词 / whisperX 对齐时间轴（逐行时间戳 + 实配/插值标记） -->
-    <el-drawer v-model="lyricsDialogVisible" title="歌词预览" direction="rtl" size="min(640px, 94vw)" class="lyrics-preview-drawer" append-to-body>
-      <template v-if="lyricsRecord">
-        <!-- 歌曲名称：独立突出显示（加粗+大字号，与列表歌名突出一致） -->
-        <div class="lyrics-dialog-name">{{ lyricsRecord.name || `曲目 #${lyricsRecord.id}` }}</div>
-        <div class="lyrics-dialog-meta">
-          <span>时间：{{ formatDateTime(lyricsRecord.createTime) }}</span>
-          <span>时长：{{ lyricsRecord.durationSec }} 秒</span>
-          <span>字数：{{ [...(lyricsRecord.lyrics || '')].length }}</span>
-        </div>
-        <!-- 对齐结果（仅已对齐曲目显示）：逐行时间轴 + 实配/插值标记，可切回原始歌词；
-             查看原始歌词时不显示「对齐结果」标题，仅保留切换按钮 -->
-        <div v-if="lyricsRecord.lyricsAligned" class="lyrics-align-header">
-          <span v-if="lyricsViewMode === 'aligned'" class="lyrics-align-title">对齐结果</span>
-          <el-button class="align-view-toggle" link type="primary" size="small"
-            @click="lyricsViewMode = lyricsViewMode === 'aligned' ? 'raw' : 'aligned'">
-            {{ lyricsViewMode === 'aligned' ? '查看原始歌词' : '查看对齐时间轴' }}
-          </el-button>
-        </div>
-        <div v-if="lyricsRecord.lyricsAligned && lyricsViewMode === 'aligned'" v-loading="lyricsTimelineLoading" class="lyrics-align-body">
-          <template v-if="lyricsTimeline">
-            <div class="lyrics-dialog-meta lyrics-align-meta">
-              <span>识别语言：{{ lyricsTimeline.language || '—' }}</span>
-              <span>音频时长：{{ lyricsTimeline.duration }} 秒</span>
-              <span>歌词行：{{ lyricsTimeline.lines.length }}</span>
-              <span>实配：{{ lyricsMatchedCount }} 行</span>
-              <span>插值：{{ lyricsTimeline.lines.length - lyricsMatchedCount }} 行</span>
-            </div>
-            <div class="lyrics-align-list">
-              <div v-for="(line, index) in lyricsTimeline.lines" :key="index"
-                class="lyrics-align-line" :class="{ 'is-interpolated': !line.matched }">
-                <span class="lyrics-align-time">{{ formatLyricTime(line.start) }}</span>
-                <span class="lyrics-align-text">{{ line.text }}</span>
-                <el-tag v-if="line.words?.length" size="small" type="warning" effect="plain">词 {{ line.words.length }}</el-tag>
-                <el-tag v-if="line.matched" size="small" type="success" effect="plain">实配</el-tag>
-                <el-tag v-else size="small" type="info" effect="plain">插值</el-tag>
-              </div>
-            </div>
-          </template>
-          <div v-else-if="!lyricsTimelineLoading" class="lyrics-align-empty">
-            暂无对齐时间轴数据：该时间轴可能由旧版本生成（无 matched 标记），重新对齐即可
-          </div>
-        </div>
-        <div v-if="!lyricsRecord.lyricsAligned || lyricsViewMode === 'raw'" class="lyrics-dialog-text">{{ lyricsRecord.lyrics }}</div>
-      </template>
-      <template #footer>
-        <el-button @click="lyricsDialogVisible = false">关闭</el-button>
-        <el-button :icon="CopyDocument" @click="copyLyrics(lyricsRecord)">复制歌词</el-button>
-        <el-button type="primary" :icon="Download" @click="downloadLyrics(lyricsRecord)">下载歌词</el-button>
-      </template>
-    </el-drawer>
 
     <!-- 曲目详情抽屉：完整参数与风格描述/歌词（列表中不再展示风格描述列，此处查看）；
          分区布局与运行详情抽屉一致，播放按钮置于顶部名称栏 -->
@@ -232,99 +179,128 @@
           </div>
         </div>
 
-        <!-- 曲目信息 -->
-        <div class="run-detail-section">
-          <div class="run-detail-section-title">曲目信息</div>
-          <div class="run-detail-grid">
-            <div class="run-detail-field">
-              <span class="run-detail-label">时间</span>
-              <span class="run-detail-value">{{ formatDateTime(detailRecord.createTime) }}</span>
+        <!-- 分区内容分 tab 展示：歌词 / 风格描述 / 信息（含音频与生成参数），避免长内容堆叠撑高抽屉 -->
+        <el-tabs v-model="detailTab" class="track-detail-tabs">
+          <el-tab-pane label="歌词" name="lyrics">
+            <!-- 歌词操作行：对齐视图切换（仅已对齐曲目）+ 复制/下载歌词（歌词预览抽屉入口移除后功能并入此处） -->
+            <div class="lyrics-toolbar">
+              <div class="lyrics-toolbar-actions">
+                <el-button v-if="detailRecord.lyricsAligned" link type="primary" size="small"
+                  @click="detailViewMode = detailViewMode === 'aligned' ? 'raw' : 'aligned'">
+                  {{ detailViewMode === 'aligned' ? '查看原始歌词' : '查看对齐时间轴' }}
+                </el-button>
+                <el-button link type="primary" size="small" :icon="CopyDocument" @click="copyLyrics(detailRecord)">复制歌词</el-button>
+                <el-button link type="primary" size="small" :icon="Download" @click="downloadLyrics(detailRecord)">下载歌词</el-button>
+              </div>
             </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">模型</span>
-              <span class="run-detail-value">{{ detailRecord.modelName || '—' }}</span>
+            <div v-if="detailRecord.lyricsAligned && detailViewMode === 'aligned'" v-loading="detailTimelineLoading" class="lyrics-align-body">
+              <template v-if="detailTimeline">
+                <div class="lyrics-dialog-meta lyrics-align-meta">
+                  <span>识别语言：{{ detailTimeline.language || '—' }}</span>
+                  <span>音频时长：{{ detailTimeline.duration }} 秒</span>
+                  <span>歌词行：{{ detailTimeline.lines.length }}</span>
+                  <span>实配：{{ detailMatchedCount }} 行</span>
+                  <span>插值：{{ detailTimeline.lines.length - detailMatchedCount }} 行</span>
+                </div>
+                <div class="lyrics-align-list">
+                  <div v-for="(line, index) in detailTimeline.lines" :key="index"
+                    class="lyrics-align-line" :class="{ 'is-interpolated': !line.matched }">
+                    <span class="lyrics-align-time">{{ formatLyricTime(line.start) }}</span>
+                    <span class="lyrics-align-text">{{ line.text }}</span>
+                    <el-tag v-if="line.words?.length" size="small" type="warning" effect="plain">词 {{ line.words.length }}</el-tag>
+                    <el-tag v-if="line.matched" size="small" type="success" effect="plain">实配</el-tag>
+                    <el-tag v-else size="small" type="info" effect="plain">插值</el-tag>
+                  </div>
+                </div>
+              </template>
+              <div v-else-if="!detailTimelineLoading" class="lyrics-align-empty">
+                暂无对齐时间轴数据：该时间轴可能由旧版本生成（无 matched 标记），重新对齐即可
+              </div>
             </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">风格</span>
-              <span class="run-detail-value">{{ detailRecord.style || '—' }}</span>
+            <pre v-else class="run-detail-lyrics">{{ detailRecord.lyrics || '（纯音乐）' }}</pre>
+          </el-tab-pane>
+          <el-tab-pane label="风格描述" name="prompt">
+            <div class="run-detail-text-body">{{ detailRecord.prompt || '—' }}</div>
+          </el-tab-pane>
+          <el-tab-pane label="信息" name="info">
+            <div class="run-detail-grid">
+              <div class="run-detail-field">
+                <span class="run-detail-label">时间</span>
+                <span class="run-detail-value">{{ formatDateTime(detailRecord.createTime) }}</span>
+              </div>
+              <div class="run-detail-field">
+                <span class="run-detail-label">模型</span>
+                <span class="run-detail-value">{{ detailRecord.modelName || '—' }}</span>
+              </div>
+              <div class="run-detail-field">
+                <span class="run-detail-label">风格</span>
+                <span class="run-detail-value">{{ detailRecord.style || '—' }}</span>
+              </div>
+              <div class="run-detail-field">
+                <span class="run-detail-label">主题</span>
+                <span class="run-detail-value">{{ detailRecord.theme || '—' }}</span>
+              </div>
+              <div class="run-detail-field">
+                <span class="run-detail-label">情绪</span>
+                <span class="run-detail-value">{{ detailRecord.mood || '—' }}</span>
+              </div>
+              <div class="run-detail-field">
+                <span class="run-detail-label">生成方式</span>
+                <span class="run-detail-value">{{ detailRecord.genSource === 'TASK' ? '自动生成' : '手动' }}</span>
+              </div>
+              <div class="run-detail-field">
+                <span class="run-detail-label">时长</span>
+                <span class="run-detail-value">{{ formatDurationDetail(detailRecord.durationSec) }}</span>
+              </div>
+              <div class="run-detail-field">
+                <span class="run-detail-label">语言</span>
+                <span class="run-detail-value">{{ formatLanguage(detailRecord.language) }}</span>
+              </div>
             </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">主题</span>
-              <span class="run-detail-value">{{ detailRecord.theme || '—' }}</span>
+            <!-- 音频与生成参数并入信息 tab（小节标题分隔，复用运行详情分区样式） -->
+            <div class="run-detail-section">
+              <div class="run-detail-section-title">音频与生成参数</div>
+              <div class="run-detail-grid">
+                <div class="run-detail-field">
+                  <span class="run-detail-label">耗时</span>
+                  <span class="run-detail-value">{{ detailRecord.elapsedMs ? formatElapsed(detailRecord.elapsedMs) : '—' }}</span>
+                </div>
+                <div class="run-detail-field">
+                  <span class="run-detail-label">大小</span>
+                  <span class="run-detail-value">{{ isPendingStatus(detailRecord.status) ? '—' : formatSize(detailRecord.audioSize) }}</span>
+                </div>
+                <div class="run-detail-field">
+                  <span class="run-detail-label">音频格式</span>
+                  <span class="run-detail-value">{{ isPendingStatus(detailRecord.status) ? '—' : String(detailRecord.audioFormat || 'wav').toUpperCase() }}</span>
+                </div>
+                <div class="run-detail-field">
+                  <span class="run-detail-label">采样率</span>
+                  <span class="run-detail-value">{{ detailRecord.sampleRate ? `${detailRecord.sampleRate} Hz` : '—' }}</span>
+                </div>
+                <div class="run-detail-field">
+                  <span class="run-detail-label">声道</span>
+                  <span class="run-detail-value">{{ detailRecord.channels ?? '—' }}</span>
+                </div>
+                <div class="run-detail-field">
+                  <span class="run-detail-label">Seed</span>
+                  <span class="run-detail-value">{{ detailRecord.seed }}</span>
+                </div>
+                <div class="run-detail-field">
+                  <span class="run-detail-label">推理步数</span>
+                  <span class="run-detail-value">{{ detailRecord.steps }}</span>
+                </div>
+                <div class="run-detail-field">
+                  <span class="run-detail-label">采样器模式</span>
+                  <span class="run-detail-value">{{ detailRecord.samplerMode || '—' }}</span>
+                </div>
+                <div class="run-detail-field">
+                  <span class="run-detail-label">循环深度</span>
+                  <span class="run-detail-value">{{ detailRecord.loopDepth }}</span>
+                </div>
+              </div>
             </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">情绪</span>
-              <span class="run-detail-value">{{ detailRecord.mood || '—' }}</span>
-            </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">生成方式</span>
-              <span class="run-detail-value">{{ detailRecord.genSource === 'TASK' ? '自动生成' : '手动' }}</span>
-            </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">时长</span>
-              <span class="run-detail-value">{{ formatDurationDetail(detailRecord.durationSec) }}</span>
-            </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">语言</span>
-              <span class="run-detail-value">{{ formatLanguage(detailRecord.language) }}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 音频与生成参数 -->
-        <div class="run-detail-section">
-          <div class="run-detail-section-title">音频与生成参数</div>
-          <div class="run-detail-grid">
-            <div class="run-detail-field">
-              <span class="run-detail-label">耗时</span>
-              <span class="run-detail-value">{{ detailRecord.elapsedMs ? formatElapsed(detailRecord.elapsedMs) : '—' }}</span>
-            </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">大小</span>
-              <span class="run-detail-value">{{ isPendingStatus(detailRecord.status) ? '—' : formatSize(detailRecord.audioSize) }}</span>
-            </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">音频格式</span>
-              <span class="run-detail-value">{{ isPendingStatus(detailRecord.status) ? '—' : String(detailRecord.audioFormat || 'wav').toUpperCase() }}</span>
-            </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">采样率</span>
-              <span class="run-detail-value">{{ detailRecord.sampleRate ? `${detailRecord.sampleRate} Hz` : '—' }}</span>
-            </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">声道</span>
-              <span class="run-detail-value">{{ detailRecord.channels ?? '—' }}</span>
-            </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">Seed</span>
-              <span class="run-detail-value">{{ detailRecord.seed }}</span>
-            </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">推理步数</span>
-              <span class="run-detail-value">{{ detailRecord.steps }}</span>
-            </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">采样器模式</span>
-              <span class="run-detail-value">{{ detailRecord.samplerMode || '—' }}</span>
-            </div>
-            <div class="run-detail-field">
-              <span class="run-detail-label">循环深度</span>
-              <span class="run-detail-value">{{ detailRecord.loopDepth }}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 风格描述 -->
-        <div class="run-detail-section">
-          <div class="run-detail-section-title">风格描述</div>
-          <div class="run-detail-text-body">{{ detailRecord.prompt || '—' }}</div>
-        </div>
-
-        <!-- 歌词 -->
-        <div class="run-detail-section">
-          <div class="run-detail-section-title">歌词</div>
-          <pre class="run-detail-lyrics">{{ detailRecord.lyrics || '（纯音乐）' }}</pre>
-        </div>
+          </el-tab-pane>
+        </el-tabs>
       </template>
     </el-drawer>
 
@@ -734,6 +710,9 @@
               size="small"
               :icon="MagicStick"
               :loading="assistLoading === 'lyrics'"
+              :title="lyrics.trim()
+                ? '歌词已有内容：AI 仅改编编排（段落结构/行序/重复/断句），文字保持不变；清空歌词后点击则创作新词'
+                : '根据音乐风格、描述与名称创作新歌词'"
               @click="assist('lyrics')"
             >
               AI 生成歌词
@@ -907,6 +886,9 @@
         <el-form-item label="任务名称">
           <el-input v-model="autoGenForm.name" placeholder="可选，列表展示用" maxlength="128" />
         </el-form-item>
+        <el-form-item label="歌曲标题">
+          <el-input v-model="autoGenForm.title" placeholder="可选：填写后直接作为歌曲标题（不再 AI 生成）；留空由 AI 按主题/情绪/风格创作" maxlength="128" />
+        </el-form-item>
         <el-form-item label="AI 模型">
           <el-select v-model="autoGenForm.chatModelId" placeholder="选择聊天模型（留空用系统默认）" clearable filterable style="width: 100%">
             <el-option
@@ -964,6 +946,9 @@
         </el-form-item>
         <el-form-item label="风格描述">
           <el-input v-model="autoGenForm.prompt" type="textarea" :rows="3" placeholder="可选：补充情绪、意境、乐器、节奏等细节（主题/情绪/风格/乐器/描述至少填一项）" maxlength="2000" />
+        </el-form-item>
+        <el-form-item label="歌词">
+          <el-input v-model="autoGenForm.lyrics" type="textarea" :rows="4" placeholder="可选：预置歌词内容；填写后触发时 AI 仅改编编排（文字不变），留空由 AI 创作新歌词" />
         </el-form-item>
         <el-row :gutter="12">
           <el-col :span="12">
@@ -1623,18 +1608,6 @@ const handleHeaderCommand = (command: string) => {
   }
 }
 
-const lyricsDialogVisible = ref(false)
-const lyricsRecord = ref<any>(null)
-
-/** 对齐时间轴查看：原始 JSON（language/duration/lines[].matched/words）；视图模式默认对齐时间轴 */
-const lyricsTimeline = ref<any>(null)
-const lyricsTimelineLoading = ref(false)
-const lyricsViewMode = ref<'aligned' | 'raw'>('aligned')
-
-/** 实配行数（拿到转写段真实时间的行）；其余为按字符权重插值 */
-const lyricsMatchedCount = computed(() =>
-  (lyricsTimeline.value?.lines || []).filter((line: any) => line.matched).length)
-
 /** 时间轴秒数 → mm:ss.d（按十分之一秒计算，避免 59.97 进位成 "00:60.0"） */
 const formatLyricTime = (seconds: number) => {
   const tenths = Math.round((Number.isFinite(seconds) && seconds > 0 ? seconds : 0) * 10)
@@ -1653,38 +1626,45 @@ const parseTimelineJson = (raw: string) => {
   }
 }
 
-/** 打开歌词在线预览弹窗；已对齐曲目额外加载对齐时间轴：
- *  优先用行内自带的时间轴（对齐接口随响应返回），否则请求详情接口（列表接口不携带时间轴）。 */
-const openLyricsPreview = async (record: any) => {
-  lyricsRecord.value = record
-  lyricsTimeline.value = null
-  lyricsViewMode.value = 'aligned'
-  lyricsDialogVisible.value = true
+const detailDialogVisible = ref(false)
+const detailRecord = ref<any>(null)
+/** 曲目详情抽屉当前 tab（歌词/风格描述/信息，信息含音频与生成参数），每次打开重置回歌词 */
+const detailTab = ref('lyrics')
+
+/** 详情歌词 tab 的对齐时间轴视图状态（与原歌词预览抽屉同一套展示、状态独立互不干扰） */
+const detailTimeline = ref<any>(null)
+const detailTimelineLoading = ref(false)
+const detailViewMode = ref<'aligned' | 'raw'>('aligned')
+const detailMatchedCount = computed(() =>
+  (detailTimeline.value?.lines || []).filter((line: any) => line.matched).length)
+
+/** 打开详情抽屉：默认歌词 tab；已对齐曲目加载对齐时间轴（优先行内自带，列表接口不携带时间轴时请求详情接口） */
+const applyDetailRecord = async (record: any) => {
+  detailRecord.value = record
+  detailTab.value = 'lyrics'
+  detailViewMode.value = 'aligned'
+  detailTimeline.value = null
+  detailDialogVisible.value = true
   if (!record?.lyricsAligned) return
   const raw = typeof record.lyricsTimeline === 'string' ? record.lyricsTimeline : ''
   if (raw) {
-    lyricsTimeline.value = parseTimelineJson(raw)
+    detailTimeline.value = parseTimelineJson(raw)
     return
   }
-  lyricsTimelineLoading.value = true
+  detailTimelineLoading.value = true
   try {
     const res: any = await musicHistoryDetail(String(record.id))
     const timeline = typeof res?.data?.lyricsTimeline === 'string' ? res.data.lyricsTimeline : ''
-    if (timeline) lyricsTimeline.value = parseTimelineJson(timeline)
+    if (timeline) detailTimeline.value = parseTimelineJson(timeline)
   } catch {
     // 请求拦截器已提示错误
   } finally {
-    lyricsTimelineLoading.value = false
+    detailTimelineLoading.value = false
   }
 }
 
-const detailDialogVisible = ref(false)
-const detailRecord = ref<any>(null)
-
-/** 打开曲目详情抽屉：详情数据随历史列表接口返回，无需额外请求。 */
 const openDetail = (record: any) => {
-  detailRecord.value = record
-  detailDialogVisible.value = true
+  void applyDetailRecord(record)
 }
 
 const route = useRoute()
@@ -1698,8 +1678,7 @@ watch(() => route.query.detail, async (detail) => {
   try {
     const res: any = await musicHistoryDetail(String(id))
     if (res?.data) {
-      detailRecord.value = res.data
-      detailDialogVisible.value = true
+      void applyDetailRecord(res.data)
     }
   } catch {
     // 请求拦截器已提示错误
@@ -2259,7 +2238,6 @@ const pollAlignStatus = (id: string) => {
     }
     const row = list.value.find(item => String(item.id) === id)
     if (row) Object.assign(row, patch)
-    if (lyricsRecord.value && String(lyricsRecord.value.id) === id) Object.assign(lyricsRecord.value, patch)
     if (data.alignStatus === 'ALIGNED') {
       stopAlignPolling(id)
       musicPlayerStore.invalidateLyrics(id)
@@ -2322,8 +2300,6 @@ const confirmAlign = async () => {
 const handleRowCommand = (command: string, record: any) => {
   if (command === 'download') {
     downloadRecord(record)
-  } else if (command === 'lyrics') {
-    void openLyricsPreview(record)
   } else if (command === 'align') {
     openAlignDialog(record)
   } else if (command === 'add-playlist') {
@@ -2397,9 +2373,6 @@ const saveEditRecord = async () => {
     Object.assign(record, updated)
     if (detailRecord.value && String(detailRecord.value.id) === String(updated.id)) {
       Object.assign(detailRecord.value, updated)
-    }
-    if (lyricsRecord.value && String(lyricsRecord.value.id) === String(updated.id)) {
-      Object.assign(lyricsRecord.value, updated)
     }
     const playerTrack = musicPlayerStore.currentTrack
     if (playerTrack && String(playerTrack.id) === String(updated.id)) {
@@ -2523,12 +2496,14 @@ const autoGenEditingId = ref<number | null>(null)
 const autoGenSaving = ref(false)
 const autoGenForm = ref({
   name: '',
+  title: '',
   chatModelId: '',
   theme: '',
   mood: '',
   style: '',
   instruments: [] as string[],
   prompt: '',
+  lyrics: '',
   durationSec: undefined as number | undefined,
   intervalMin: 60,
   language: 'auto',
@@ -2558,12 +2533,14 @@ const openAutoGenForm = (task?: any) => {
   autoGenForm.value = task
     ? {
         name: task.name || '',
+        title: task.title || '',
         chatModelId: task.chatModelId != null ? String(task.chatModelId) : '',
         theme: task.theme || '',
         mood: task.mood || '',
         style: task.style || '',
         instruments: task.instrument ? task.instrument.split('、') : [],
         prompt: task.prompt || '',
+        lyrics: task.lyrics || '',
         durationSec: task.durationSec ?? undefined,
         intervalMin: task.intervalMin ?? 60,
         language: task.language || 'auto',
@@ -2572,12 +2549,14 @@ const openAutoGenForm = (task?: any) => {
       }
     : {
         name: '',
+        title: '',
         chatModelId: '',
         theme: '',
         mood: '',
         style: '',
         instruments: [],
         prompt: '',
+        lyrics: '',
         durationSec: undefined,
         intervalMin: 60,
         language: 'auto',
@@ -2598,12 +2577,14 @@ const saveAutoGenTask = async () => {
   try {
     const payload = {
       name: autoGenForm.value.name.trim() || undefined,
+      title: autoGenForm.value.title.trim() || undefined,
       chatModelId: autoGenForm.value.chatModelId || undefined,
       theme: theme.trim() || undefined,
       mood: mood.trim() || undefined,
       style: style.trim() || undefined,
       instrument: instruments.length ? instruments.join('、') : undefined,
       prompt: prompt.trim() || undefined,
+      lyrics: autoGenForm.value.lyrics.trim() || undefined,
       durationSec: autoGenForm.value.durationSec,
       language: autoGenForm.value.language.trim() || undefined,
       protocolId: autoGenForm.value.protocolId,
@@ -2801,15 +2782,7 @@ onUnmounted(() => {
   background: var(--el-color-danger-light-9);
 }
 
-/* 歌词预览歌名：主题色 + 加粗 + 大字号独立突出显示（与列表歌名突出一致） */
-.lyrics-dialog-name {
-  margin-bottom: 8px;
-  font-weight: 700;
-  font-size: 18px;
-  color: var(--el-color-primary);
-  word-break: break-all;
-}
-
+/* 歌词元信息行（详情歌词 tab 对齐统计行复用） */
 .lyrics-dialog-meta {
   display: flex;
   flex-wrap: wrap;
@@ -2819,24 +2792,19 @@ onUnmounted(() => {
   font-size: 13px;
 }
 
-/* 对齐结果查看：头部切换行 + 逐行时间轴列表 */
-.lyrics-align-header {
+/* 详情歌词 tab 操作行：左标题右按钮组（视图切换/复制/下载），按钮组 margin-left:auto 恒靠右 */
+.lyrics-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin: 2px 0 6px;
 }
 
-/* 切换按钮恒靠右：对齐视图与原始歌词视图下位置一致
-   （原始歌词视图标题隐藏，space-between 单子元素会退回左侧，margin-left:auto 固定到右侧） */
-.align-view-toggle {
+.lyrics-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-left: auto;
-}
-
-.lyrics-align-title {
-  font-weight: 600;
-  font-size: 14px;
-  color: var(--el-text-color-primary);
 }
 
 .lyrics-align-meta {
@@ -2849,15 +2817,10 @@ onUnmounted(() => {
   font-size: 16px;
   color: var(--el-color-primary);
 }
+/* 名称与排队中/生成中状态标签之间留出间距，避免挤在一起 */
+.song-name-cell + .el-tag { margin-left: 8px; }
 
-/* 歌词预览抽屉：body 纵向 flex——元信息固定顶部，歌词/对齐时间轴区域撑满窗口剩余高度（内部滚动），
-   替代原先 55vh/46vh 限高导致的下方留白 */
-.lyrics-preview-drawer :deep(.el-drawer__body) {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
+/* 对齐时间轴区域（详情歌词 tab）：纵向 flex 承载统计行 + 逐行列表 */
 .lyrics-align-body {
   flex: 1;
   min-height: 0;
@@ -2905,20 +2868,6 @@ onUnmounted(() => {
   padding: 14px 0;
   color: var(--el-text-color-secondary);
   font-size: 13px;
-}
-
-.lyrics-dialog-text {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 12px 14px;
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-regular);
-  font-size: 14px;
-  line-height: 1.9;
-  white-space: pre-wrap;
-  word-break: break-all;
 }
 
 /* 曲目详情抽屉：顶部名称/状态/播放条（其余分节样式复用 run-detail-*） */
@@ -3198,4 +3147,8 @@ onUnmounted(() => {
 .run-detail-text { margin-top: 14px; }
 .run-detail-text-body { margin-top: 4px; font-size: 14px; color: var(--ink-900); line-height: 1.6; word-break: break-word; white-space: pre-wrap; }
 .run-detail-lyrics { margin: 4px 0 0; padding: 12px 14px; background: var(--el-fill-color-light); border-radius: 8px; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 14px; line-height: 1.6; color: var(--ink-900); max-height: 300px; overflow: auto; }
+/* 曲目详情抽屉分 tab 展示：tab 头与内容留间距；本抽屉内歌词不限高、随抽屉体滚动（避免双滚动条），
+   运行详情抽屉的 .run-detail-lyrics 限高保持不变 */
+.track-detail-tabs :deep(.el-tabs__header) { margin-bottom: 12px; }
+.track-detail-tabs .run-detail-lyrics { max-height: none; }
 </style>

@@ -141,7 +141,8 @@ import MusicPlayer from '@/components/MusicPlayer.vue'
 import { ElIcon, ElSubMenu, ElMenuItem } from 'element-plus'
 import { confirm } from '@/utils/confirm'
 import { menuIconLibrary } from '@/utils/menuIcons'
-import { Odometer, Connection, List, Search, User, Fold, Expand, UserFilled, ArrowDown, ArrowLeft, ArrowRight, PriceTag, Setting, Operation, Avatar, Lock, Folder, Picture, TrendCharts, Coin, DataLine, Menu as MenuIcon, Sunny, Moon, ChatDotRound, Cpu } from '@element-plus/icons-vue'
+import { Odometer, Connection, List, Search, User, Fold, Expand, UserFilled, ArrowDown, ArrowLeft, ArrowRight, PriceTag, Setting, Operation, Avatar, Lock, Folder, Picture, TrendCharts, Coin, DataLine, Menu as MenuIcon, Sunny, Moon, MoonNight, ChatDotRound, Cpu } from '@element-plus/icons-vue'
+import { nextThemeMode } from '@/utils/theme'
 
 const route = useRoute()
 const router = useRouter()
@@ -149,11 +150,15 @@ const userStore = useUserStore()
 const themeStore = useThemeStore()
 const musicPlayerStore = useMusicPlayerStore()
 // 主题切换：浅色 / 纯黑
-const themeIcon = computed(() => (themeStore.mode === 'light' ? Moon : Sunny))
-const themeModeTitle = computed(() =>
-  themeStore.mode === 'light' ? '浅色，点击切换为纯黑' : '纯黑，点击切换为浅色'
+/** 主题切换按钮：浅色 → 纯黑 → 深蓝 循环；图标与提示文案跟随当前/下一主题 */
+const THEME_LABELS: Record<string, string> = { light: '浅色', black: '纯黑', navy: '深蓝' }
+const themeIcon = computed(() =>
+  themeStore.mode === 'light' ? Sunny : themeStore.mode === 'black' ? Moon : MoonNight
 )
-const toggleTheme = () => themeStore.choose(themeStore.mode === 'light' ? 'black' : 'light')
+const themeModeTitle = computed(() =>
+  `当前${THEME_LABELS[themeStore.mode]}，点击切换为${THEME_LABELS[nextThemeMode(themeStore.mode)]}`
+)
+const toggleTheme = () => themeStore.cycle()
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'crawler-sidebar-collapsed'
 const collapsed = ref(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true')
 watch(collapsed, value => {

@@ -9,12 +9,14 @@ import java.time.LocalDateTime;
 public class MusicAutoGenTaskResponse {
     private Long id;
     private String name;
+    private String title;
     private Long chatModelId;
     private String theme;
     private String mood;
     private String style;
     private String instrument;
     private String prompt;
+    private String lyrics;
     private Integer durationSec;
     private String language;
     private Long protocolId;

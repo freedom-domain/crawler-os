@@ -9,6 +9,7 @@ import com.collect.ai.entity.AiMusicProtocol;
 import com.collect.ai.mapper.AiMusicGenerationMapper;
 import com.collect.ai.rag.config.MusicProperties;
 import com.collect.ai.rag.dto.MusicGenerateRequest;
+import com.collect.ai.rag.dto.ModelProviderDtos;
 import com.collect.ai.rag.dto.MusicGenerationResponse;
 import com.collect.ai.rag.dto.MusicUpdateRequest;
 import com.collect.common.exception.BizException;
@@ -129,6 +130,8 @@ public class MusicGenerationService {
     private final LyricsAlignService lyricsAlignService;
     private final MusicProtocolService musicProtocolService;
     private final MusicProperties musicProperties;
+    private final ModelProviderService providerService;
+    private final AudioCppModelService audioCppModelService;
     private final ObjectMapper objectMapper;
 
     @Value("${minio.music-bucket:crawler-music}")
@@ -177,6 +180,10 @@ public class MusicGenerationService {
         // 先解析协议档案：生成参数默认值与时长上限按所选模型提供（ai_music_protocol），
         // 模型未配置时回退全局默认（MusicProperties）；请求显式给值时始终优先
         AiMusicProtocol protocol = musicProtocolService.resolveForGeneration(request.getProtocolId());
+        // 所选音乐模型非 audio.cpp 托管时先卸载 audio.cpp 已加载的全部模型：
+        // audio.cpp 模型加载后驻留显存，本次生成不用却占用其他任务（如 STARS 对齐）所需显存；
+        // 卸载失败（服务不可达等）仅告警，不阻塞生成提交
+        releaseAudioCppModelsIfUnused(protocol);
         int durationSec = firstInt(request.getDurationSec(), protocol.getDefaultDurationSec(),
                 musicProperties.getDefaultDurationSec());
         // 时长下限/上限与音乐模型单次生成能力一致（按模型配置，默认 1–600 秒），
@@ -240,7 +247,8 @@ public class MusicGenerationService {
         AiMusicGeneration record = new AiMusicGeneration();
         record.setUserId(userId);
         record.setName(name);
-        record.setModelName(profile.model());
+        // 记录仅存模型档案 ID（显示时实时解析档案名称；改名跟随、档案删除则模型列显示空）
+        record.setModelId(protocol.getId());
         record.setStyle(style);
         record.setTheme(theme);
         record.setMood(mood);
@@ -343,7 +351,15 @@ public class MusicGenerationService {
                 .orderByDesc(AiMusicGeneration::getId);
         IPage<AiMusicGeneration> records = generationMapper.selectPage(
                 new Page<>(safeCurrent(current), safeSize(size)), query);
-        return records.convert(this::toResponse);
+        // 按 modelId 批量解析模型档案名称（单次查询），避免列表逐行查库
+        Map<Long, String> modelNames = musicProtocolService.namesByIds(records.getRecords().stream()
+                .map(AiMusicGeneration::getModelId)
+                .filter(Objects::nonNull)
+                .toList());
+        // 不可变 Map（Map.of/Collectors.toMap 产物之一）的 get(null) 抛 NPE：历史记录无 modelId 必须先判空
+        return records.convert(record -> record.getModelId() == null
+                ? toResponse(record, null)
+                : toResponse(record, modelNames.get(record.getModelId())));
     }
 
     /** 查询单条生成记录（前端轮询生成中任务用）；仅记录所有者或管理员可访问。 */
@@ -1033,10 +1049,24 @@ public class MusicGenerationService {
     }
 
     private MusicGenerationResponse toResponse(AiMusicGeneration record) {
+        return toResponse(record, resolveModelName(record));
+    }
+
+    /** 单条记录按 modelId 解析档案名称（ID 为空直接 null，不查库） */
+    private String resolveModelName(AiMusicGeneration record) {
+        Long modelId = record.getModelId();
+        if (modelId == null) {
+            return null;
+        }
+        return musicProtocolService.namesByIds(List.of(modelId)).get(modelId);
+    }
+
+    /** resolvedModelName：按 modelId 实时解析的档案名称；解析不到（档案删除/历史记录无 ID）显示空 */
+    private MusicGenerationResponse toResponse(AiMusicGeneration record, String resolvedModelName) {
         MusicGenerationResponse response = new MusicGenerationResponse();
         response.setId(record.getId());
         response.setName(record.getName());
-        response.setModelName(record.getModelName());
+        response.setModelName(resolvedModelName);
         response.setStyle(record.getStyle());
         response.setTheme(record.getTheme());
         response.setMood(record.getMood());
@@ -1156,6 +1186,39 @@ public class MusicGenerationService {
     }
 
     /** 本次生成的服务档案：接口风格 + 服务地址 + 模型名称 + API Key（协议档案解析出的不可变快照） */
+    /** 生成协议供应商非 audio.cpp 类型时，卸载全部 audio.cpp 供应商已加载模型（释放显存）；
+     *  当前协议即 audio.cpp 则保留。卸载异常按供应商捕获告警，不影响生成提交流程。 */
+    private void releaseAudioCppModelsIfUnused(AiMusicProtocol protocol) {
+        try {
+            List<ModelProviderDtos.Response> providers = providerService.list();
+            String currentType = providers.stream()
+                    .filter(p -> Objects.equals(p.getId(), protocol.getProviderId()))
+                    .map(ModelProviderDtos.Response::getProviderType)
+                    .findFirst().orElse("");
+            if (ModelProviderService.isAudioCpp(currentType)) {
+                // 当前用 audio.cpp：仅保留本次模型，卸载其已加载的其他模型释放显存
+                List<String> unloaded = audioCppModelService.unloadOthers(protocol.getProviderId(), protocol.getModel());
+                if (!unloaded.isEmpty()) {
+                    log.info("当前音乐模型由 audio.cpp 托管，已卸载其他已加载模型 {} 个释放显存：{}", unloaded.size(), unloaded);
+                }
+                return;
+            }
+            for (ModelProviderDtos.Response provider : providers) {
+                if (!ModelProviderService.isAudioCpp(provider.getProviderType())) {
+                    continue;
+                }
+                try {
+                    audioCppModelService.unloadAll(provider.getId());
+                    log.info("当前音乐模型非 audio.cpp 托管，已卸载 audio.cpp 供应商「{}」的全部模型释放显存", provider.getName());
+                } catch (Exception e) {
+                    log.warn("卸载 audio.cpp 供应商「{}」模型失败，继续生成流程", provider.getName(), e);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("检测 audio.cpp 模型驻留状态失败，跳过卸载", e);
+        }
+    }
+
     private record MusicServiceProfile(String apiStyle, String baseUrl, String model, String apiKey, String audioFormat) {}
 
     private record MusicResult(byte[] bytes, Integer sampleRate, Integer channels, Long elapsedMs, String format) {

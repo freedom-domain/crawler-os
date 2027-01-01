@@ -2014,11 +2014,21 @@ public class RagService {
         int maxTokens;
         switch (task) {
             case "lyrics" -> {
-                systemPrompt = "你是一位专业的中文歌词创作助手。请根据用户提供的音乐风格、音乐风格描述和歌曲名称创作歌词。"
-                        + "要求：用 [前奏]、[主歌]、[副歌]、[Bridge]、[尾奏] 等段落标记组织结构；"
-                        + "歌词贴合风格描述的情绪与意境，语言优美、有画面感；"
-                        + "只输出歌词正文，不要输出任何解释、标题或 Markdown 标记。";
-                taskHint = "请据此创作一首完整的歌词。";
+                if (assistHasText(lyrics)) {
+                    // 歌词已有内容：文字保持不变，只改编编排（段落结构/行序/重复/断句），不创作新词
+                    systemPrompt = "你是一位专业的中文歌词编排助手。用户已提供完整的歌词内容："
+                            + "保持全部歌词文字（字词、句子的内容）不变，不新增、不删除、不改写任何词句；"
+                            + "只调整编排：用 [前奏]、[主歌]、[副歌]、[Bridge]、[尾奏] 等段落标记组织结构，"
+                            + "按风格描述隐含的情绪与节奏调整行序、重复与断句；"
+                            + "只输出改编编排后的歌词正文，不要输出任何解释、标题或 Markdown 标记。";
+                    taskHint = "以下歌词已有内容：保持文字不变，只改编编排（段落结构、行序、重复、断句）后输出。";
+                } else {
+                    systemPrompt = "你是一位专业的中文歌词创作助手。请根据用户提供的音乐风格、音乐风格描述和歌曲名称创作歌词。"
+                            + "要求：用 [前奏]、[主歌]、[副歌]、[Bridge]、[尾奏] 等段落标记组织结构；"
+                            + "歌词贴合风格描述的情绪与意境，语言优美、有画面感；"
+                            + "只输出歌词正文，不要输出任何解释、标题或 Markdown 标记。";
+                    taskHint = "请据此创作一首完整的歌词。";
+                }
                 maxTokens = musicProperties.getMusicAssistLyricsTokens();
             }
             case "description" -> {
@@ -2171,22 +2181,32 @@ public class RagService {
      * 歌曲名称、推荐时长、风格描述与歌词（保证风格一致），供音乐生成表单一次性填充。
      */
     public MusicAssistAllResponse generateMusicAssistAll(String name, String theme, String mood, String instrument, String style, String prompt, String lyrics, Long chatModelId) {
+        return generateMusicAssistAll(name, theme, mood, instrument, style, prompt, lyrics, chatModelId, true);
+    }
+
+    /** 一键生成变体：withLyrics=false 本次不创作歌词（自动生成任务的歌词走单独歌词生成逻辑，避免重复创作）。 */
+    public MusicAssistAllResponse generateMusicAssistAll(String name, String theme, String mood, String instrument, String style, String prompt, String lyrics, Long chatModelId, boolean withLyrics) {
         if (!assistHasText(prompt) && !assistHasText(style) && !assistHasText(theme) && !assistHasText(mood)
                 && !assistHasText(instrument)) {
             throw new BizException("请先选择音乐主题/情绪/乐器/风格或输入风格描述");
         }
-        String systemPrompt = "你是一位音乐创作助手。根据用户指定的歌曲主题（若有）、情绪基调（若有）、主导乐器（若有）与音乐风格（可附补充描述），一次性创作一首完整的歌曲。"
-                + "输出一个合法 JSON 对象，且仅输出该 JSON（不要 Markdown 代码围栏、不要任何解释），包含四个字段："
-                + "name=简洁贴切的中文歌曲名称（不超过20字）；"
-                + "duration=歌曲推荐时长（秒，整数，60-300 之间，必须与本次歌词的篇幅恰好匹配："
-                + "过长会让歌曲内容重复填充，过短会压缩歌词）；"
-                + "description=详细的音乐风格描述（涵盖曲风/流派、情绪氛围、主要乐器、节奏速度、人声类型，"
+        StringBuilder sys = new StringBuilder("你是一位音乐创作助手。根据用户指定的歌曲主题（若有）、情绪基调（若有）、主导乐器（若有）与音乐风格（可附补充描述），一次性创作一首完整的歌曲。"
+                + "输出一个合法 JSON 对象，且仅输出该 JSON（不要 Markdown 代码围栏、不要任何解释），包含以下字段："
+                + "name=简洁贴切的中文歌曲名称（不超过20字）；");
+        sys.append(withLyrics
+                ? "duration=歌曲推荐时长（秒，整数，60-300 之间，必须与本次歌词的篇幅恰好匹配："
+                        + "过长会让歌曲内容重复填充，过短会压缩歌词）；"
+                : "duration=歌曲推荐时长（秒，整数，60-300 之间）；");
+        sys.append("description=详细的音乐风格描述（涵盖曲风/流派、情绪氛围、主要乐器、节奏速度、人声类型，"
                 + "用于 AI 音乐生成，风格术语可中英混合；若用户指定了音乐风格，须以该风格为核心展开，"
                 + "若指定了情绪，情绪氛围须与之一致；若指定了主导乐器，配器须以该乐器为核心；"
                 + "并在末尾另起一行以「Suno格式描述：」开头，附一段 Suno 风格标签：英文、逗号分隔，"
-                + "按曲风/情绪/乐器/人声/节奏速度排列，例如：pop, melancholic, piano, female vocals, 90 BPM）；"
-                + "lyrics=完整歌词（用 [前奏]、[主歌]、[副歌]、[Bridge]、[尾奏] 等段落标记，贴合主题、情绪与风格意境；"
-                + "若为纯音乐则返回空字符串）。";
+                + "按曲风/情绪/乐器/人声/节奏速度排列，例如：pop, melancholic, piano, female vocals, 90 BPM）");
+        sys.append(withLyrics
+                ? "；lyrics=完整歌词（用 [前奏]、[主歌]、[副歌]、[Bridge]、[尾奏] 等段落标记，贴合主题、情绪与风格意境；"
+                        + "若为纯音乐则返回空字符串）。"
+                : "。");
+        String systemPrompt = sys.toString();
 
         StringBuilder user = new StringBuilder();
         if (assistHasText(theme)) user.append("歌曲主题：").append(theme.trim()).append('\n');
@@ -2196,7 +2216,9 @@ public class RagService {
         if (assistHasText(prompt)) user.append("音乐风格描述：").append(prompt.trim()).append('\n');
         if (assistHasText(name)) user.append("歌曲名称参考：").append(name.trim()).append('\n');
         if (assistHasText(lyrics)) user.append("歌词参考：\n").append(lyrics.trim()).append('\n');
-        user.append("请据此创作这首歌的名称、推荐时长、风格描述与歌词。");
+        user.append(withLyrics
+                ? "请据此创作这首歌的名称、推荐时长、风格描述与歌词。"
+                : "请据此创作这首歌的名称、推荐时长与风格描述（不要输出歌词字段）。");
 
         try {
             RagProperties.Rag rag = assistRagConfig(chatModelId);

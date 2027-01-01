@@ -252,6 +252,29 @@ public class AudioCppModelService {
         return parseUnloadResult(root);
     }
 
+    /** 卸载服务端已加载的除 keepModel 外的全部模型（保留本次使用的模型，释放其余显存）。
+     *  返回实际卸载的模型 ID 列表；无已加载模型或仅 keepModel 已加载时返回空列表（不发请求）。 */
+    public List<String> unloadOthers(Long providerId, String keepModel) {
+        Endpoint endpoint = requireEndpoint(providerId);
+        String keepId = requireModelName(keepModel);
+        List<String> others = listModels(providerId).stream()
+                .filter(AudioCppModelDtos.ModelInfo::isLoaded)
+                .map(AudioCppModelDtos.ModelInfo::getId)
+                .filter(id -> !keepId.equals(id))
+                .toList();
+        if (others.isEmpty()) {
+            return List.of();
+        }
+        ObjectNode body = objectMapper.createObjectNode();
+        var ids = body.putArray("model_ids");
+        for (String id : others) {
+            ids.add(id);
+        }
+        JsonNode root = send("POST", apiUri(endpoint.baseUrl(), "tasks/unload_models"),
+                body, endpoint.apiKey(), OPERATION_TIMEOUT);
+        return parseUnloadResult(root).getUnloaded();
+    }
+
     private record Endpoint(String baseUrl, String apiKey) {
     }
 

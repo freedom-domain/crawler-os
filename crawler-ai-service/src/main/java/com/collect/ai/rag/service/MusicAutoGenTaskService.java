@@ -265,24 +265,30 @@ public class MusicAutoGenTaskService {
             run.setTheme(theme);
             run.setMood(mood);
             run.setStyle(style);
+            // 一键生成不产出歌词：歌词走单独歌词生成逻辑（与生成表单歌词按钮同口径：有内容仅改编编排、空则创作）
             MusicAssistAllResponse assist = ragService.generateMusicAssistAll(
                     task.getName(), theme, mood, task.getInstrument(),
-                    style, task.getPrompt(), null, task.getChatModelId());
+                    style, task.getPrompt(), null, task.getChatModelId(), false);
+            String lyrics = ragService.generateMusicAssistText(
+                    "lyrics", task.getName(), style,
+                    StringUtils.hasText(assist.getDescription()) ? assist.getDescription() : task.getPrompt(),
+                    task.getLyrics(), task.getChatModelId());
             run.setAiName(assist.getName());
             run.setAiDescription(assist.getDescription());
-            run.setAiLyrics(assist.getLyrics());
+            run.setAiLyrics(lyrics);
             run.setAiDurationSec(assist.getDurationSec());
             int seed = ThreadLocalRandom.current().nextInt(0, 2147483647);
             run.setSeed(seed);
             MusicGenerateRequest request = new MusicGenerateRequest();
-            request.setName(StringUtils.hasText(assist.getName()) ? assist.getName() : task.getName());
+            // 歌曲标题：任务填写了标题则以填写的为准（不再用 AI 创作名称）；留空才用 AI 创作名称
+            request.setName(StringUtils.hasText(task.getTitle()) ? task.getTitle() : assist.getName());
             request.setStyle(style);
             // 主题/情绪继承任务选择（「随机」已解析为实际值），随生成记录保存
             request.setTheme(theme);
             request.setMood(mood);
             // 风格描述：优先用 AI 创作结果，AI 未返回时回退任务的补充描述
             request.setPrompt(StringUtils.hasText(assist.getDescription()) ? assist.getDescription() : task.getPrompt());
-            request.setLyrics(assist.getLyrics());
+            request.setLyrics(lyrics);
             request.setDurationSec(task.getDurationSec() != null ? task.getDurationSec() : assist.getDurationSec());
             request.setLanguage(task.getLanguage());
             request.setProtocolId(task.getProtocolId());
@@ -326,12 +332,14 @@ public class MusicAutoGenTaskService {
 
     private void applyRequest(AiMusicAutoGenTask task, MusicAutoGenTaskRequest request) {
         task.setName(request.getName() == null ? "" : request.getName().trim());
+        task.setTitle(trimToNull(request.getTitle()));
         task.setChatModelId(request.getChatModelId());
         task.setTheme(trimToNull(request.getTheme()));
         task.setMood(trimToNull(request.getMood()));
         task.setStyle(request.getStyle() == null ? "" : request.getStyle().trim());
         task.setInstrument(trimToNull(request.getInstrument()));
         task.setPrompt(trimToNull(request.getPrompt()));
+        task.setLyrics(trimToNull(request.getLyrics()));
         task.setDurationSec(request.getDurationSec());
         task.setLanguage(request.getLanguage());
         task.setProtocolId(request.getProtocolId());
@@ -362,12 +370,14 @@ public class MusicAutoGenTaskService {
         MusicAutoGenTaskResponse response = new MusicAutoGenTaskResponse();
         response.setId(task.getId());
         response.setName(task.getName());
+        response.setTitle(task.getTitle());
         response.setChatModelId(task.getChatModelId());
         response.setTheme(task.getTheme());
         response.setMood(task.getMood());
         response.setStyle(task.getStyle());
         response.setInstrument(task.getInstrument());
         response.setPrompt(task.getPrompt());
+        response.setLyrics(task.getLyrics());
         response.setDurationSec(task.getDurationSec());
         response.setLanguage(task.getLanguage());
         response.setProtocolId(task.getProtocolId());

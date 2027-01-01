@@ -811,6 +811,7 @@
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useThemeStore } from '@/stores/theme'
+import { nextThemeMode } from '@/utils/theme'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MarkdownIt from 'markdown-it'
 import DOMPurify from 'dompurify'
@@ -826,7 +827,7 @@ import { resolvePreviewHtml } from '@/utils/previewHtml'
 import { formatDateTime } from '@/utils/dateTime'
 import {
   ArrowDown, ArrowLeft, ArrowRight, ChatDotRound, Close, Cpu, Delete, DocumentCopy, EditPen, FullScreen, Help, Link, Loading, MagicStick, Minus, Moon, Plus,
-  Document, Picture, Promotion, Refresh, Setting, Sunny, UserFilled
+  Document, Picture, Promotion, Refresh, Setting, Sunny, MoonNight, UserFilled
 } from '@element-plus/icons-vue'
 import { confirm } from '@/utils/confirm'
 
@@ -1003,11 +1004,15 @@ const route = useRoute()
 const router = useRouter()
 const themeStore = useThemeStore()
 const isStandaloneWindow = computed(() => route.name === 'AiChatWindow')
-const themeIcon = computed(() => themeStore.mode === 'light' ? Moon : Sunny)
-const themeModeTitle = computed(() =>
-  themeStore.mode === 'light' ? '浅色，点击切换为纯黑' : '纯黑，点击切换为浅色'
+/** 主题切换按钮：浅色 → 纯黑 → 深蓝 循环（与主布局一致） */
+const THEME_LABELS: Record<string, string> = { light: '浅色', black: '纯黑', navy: '深蓝' }
+const themeIcon = computed(() =>
+  themeStore.mode === 'light' ? Sunny : themeStore.mode === 'black' ? Moon : MoonNight
 )
-const toggleTheme = () => themeStore.choose(themeStore.mode === 'light' ? 'black' : 'light')
+const themeModeTitle = computed(() =>
+  `当前${THEME_LABELS[themeStore.mode]}，点击切换为${THEME_LABELS[nextThemeMode(themeStore.mode)]}`
+)
+const toggleTheme = () => themeStore.cycle()
 const props = defineProps<{ assistantId?: string | number; embedded?: boolean }>()
 const routeAssistantId = computed(() =>
   typeof route.params.assistantId === 'string' ? route.params.assistantId : undefined
@@ -1085,11 +1090,16 @@ const estimatedHistoryTokens = computed(() => {
 const contextUsagePercentage = computed(() => contextWindow.value
   ? Math.min(100, Math.round(estimatedHistoryTokens.value / contextWindow.value * 100))
   : 0)
-const contextUsageColor = computed(() =>
-  estimatedHistoryTokens.value > contextWindow.value
-    ? '#f56c6c'
-    : contextUsagePercentage.value >= 90 ? '#e6a23c' : '#0f9b8e'
-)
+/** 上下文用量环颜色：超容红 / ≥90% 琥珀为语义色固定；正常态跟随主题主色
+ *  （浅色/纯黑青绿、深蓝蓝），依赖 themeStore.mode 使主题切换后重算 */
+const contextUsageColor = computed(() => {
+  if (estimatedHistoryTokens.value > contextWindow.value) return '#f56c6c'
+  if (contextUsagePercentage.value >= 90) return '#e6a23c'
+  void themeStore.mode
+  const primary = getComputedStyle(document.documentElement)
+    .getPropertyValue('--el-color-primary').trim()
+  return primary || '#0f9b8e'
+})
 const formatTokenCount = (value: number) => value.toLocaleString()
 const sourceTypeLabel = (source: SourceReference) => {
   if (source.sourceType === 'UPLOAD') return '直接上传文档'
@@ -2404,7 +2414,8 @@ onActivated(() => {
   flex: 0 0 auto;
   place-items: center;
   color: #fff;
-  background: linear-gradient(145deg, #18b9aa, #087e83);
+  /* 品牌渐变跟随主题槽位（浅色/纯黑青绿、深蓝蓝），不再硬编码 */
+  background: linear-gradient(145deg, var(--teal-grad-light), var(--teal-dark));
   box-shadow: 0 7px 18px rgba(var(--teal-shadow-rgb), .2);
 }
 .brand-mark { width: 38px; height: 38px; border-radius: 12px; font-size: 19px; }
@@ -2617,7 +2628,7 @@ onActivated(() => {
 .message-row { display: flex; align-items: flex-start; gap: 12px; }
 .message-user { justify-content: flex-end; }
 .message-avatar { display: grid; flex: 0 0 auto; width: 30px; height: 30px; place-items: center; border: 1px solid var(--chrome-line); border-radius: 10px; background: var(--surface-soft); color: var(--ink-700); font-size: 15px; }
-.message-assistant .message-avatar { border: 0; background: linear-gradient(145deg, #18b9aa, #087e83); color: #fff; }
+.message-assistant .message-avatar { border: 0; background: linear-gradient(145deg, var(--teal-grad-light), var(--teal-dark)); color: #fff; }
 .message-content { min-width: 0; flex: 1; padding-top: 2px; }
 .reasoning-block { margin: 0 0 12px; padding: 9px 12px; border: 1px solid var(--chrome-line); border-radius: 8px; background: var(--surface-soft); color: var(--ink-900); }
 .reasoning-block summary { color: var(--ink-700); font-size: 11px; font-weight: 650; cursor: pointer; }

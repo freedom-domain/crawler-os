@@ -41,6 +41,11 @@ html[data-theme="black"] .el-empty__image {
   filter: brightness(.6) saturate(.75);
   opacity: .85;
 }
+/* 深蓝主题：空状态插图适度压暗融入暗蓝底 */
+html[data-theme="navy"] .el-empty__image {
+  filter: brightness(.75) saturate(.8);
+  opacity: .9;
+}
 .el-card {
   border: 1px solid var(--line);
   border-radius: 12px;

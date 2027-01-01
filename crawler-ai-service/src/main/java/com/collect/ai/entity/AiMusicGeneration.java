@@ -17,7 +17,8 @@ public class AiMusicGeneration {
 
     private Long userId;
     private String name;
-    private String modelName;
+    /** 音乐生成模型档案 ID（ai_music_protocol.id）：记录存 ID，列表/详情实时解析档案名称显示；历史记录为 NULL */
+    private Long modelId;
     /** 音乐风格（生成时选择，空字符串表示未选择） */
     private String style;
     /** 歌曲主题（生成配置/自动生成任务选定，空字符串表示未选择） */

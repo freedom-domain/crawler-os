@@ -1150,7 +1150,7 @@ onMounted(() => {
   z-index: 5;
   border: none;
   background: transparent;
-  color: #5f6368;
+  color: var(--ink-500);
   cursor: pointer;
   padding: 0;
   height: 24px;
@@ -1370,7 +1370,7 @@ onMounted(() => {
   border: none;
   border-radius: 999px;
   background: transparent;
-  color: #5f6368;
+  color: var(--ink-500);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -1932,7 +1932,7 @@ onMounted(() => {
     padding: 12px 18px 10px;
     position: relative;
     z-index: 1;
-    background: rgba(255, 255, 255, .65);
+    background: var(--glass-bg);
     backdrop-filter: blur(8px);
     border-radius: 12px;
     margin: 0 8px;
@@ -2031,7 +2031,7 @@ onMounted(() => {
     padding: 10px 14px 8px;
     position: relative;
     z-index: 1;
-    background: rgba(255, 255, 255, .65);
+    background: var(--glass-bg);
     backdrop-filter: blur(8px);
     border-radius: 12px;
     margin: 0 6px;

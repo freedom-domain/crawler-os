@@ -1,9 +1,9 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { ThemeMode, Theme, getThemeMode, effectiveTheme, setThemeMode, onThemeChange } from '@/utils/theme'
+import { ThemeMode, Theme, getThemeMode, effectiveTheme, setThemeMode, onThemeChange, nextThemeMode } from '@/utils/theme'
 
 /**
- * 主题 store：仅驱动浅色 / 纯黑切换控件。
+ * 主题 store：驱动浅色 / 纯黑 / 深蓝切换控件。
  */
 export const useThemeStore = defineStore('theme', () => {
   const mode = ref<ThemeMode>(getThemeMode())
@@ -19,5 +19,8 @@ export const useThemeStore = defineStore('theme', () => {
     setThemeMode(m)
   }
 
-  return { mode, theme, isDark, choose }
+  /** 循环切换：浅色 → 纯黑 → 深蓝 → 浅色 */
+  const cycle = () => choose(nextThemeMode(mode.value))
+
+  return { mode, theme, isDark, choose, cycle }
 })

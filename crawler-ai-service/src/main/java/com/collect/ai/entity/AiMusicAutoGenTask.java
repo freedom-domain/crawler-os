@@ -22,6 +22,8 @@ public class AiMusicAutoGenTask {
     /** 创建者用户 ID（自动生成的记录归属该用户） */
     private Long userId;
     private String name;
+    /** 歌曲标题（可空：填写后触发时直接作为歌曲标题，不再 AI 生成名称） */
+    private String title;
     /** AI 聊天模型 ID（一键生成创作歌词/描述用），NULL 用系统默认模型 */
     private Long chatModelId;
     /** 歌曲主题（AI 创作输入，可空） */
@@ -34,6 +36,8 @@ public class AiMusicAutoGenTask {
     private String instrument;
     /** 音乐风格描述（可选补充细节，AI 创作输入，可空） */
     private String prompt;
+    /** 任务预置歌词内容：触发时歌词生成与单独歌词生成同逻辑（有内容仅改编编排、空则 AI 创作） */
+    private String lyrics;
     /** 时长（秒），NULL 用 AI 推荐时长 */
     private Integer durationSec;
     /** 歌词语言代码，NULL 按所选模型默认 */
