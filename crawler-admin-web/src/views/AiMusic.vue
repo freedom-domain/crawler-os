@@ -572,8 +572,8 @@
       </template>
     </el-dialog>
 
-    <!-- 创作选项选择弹窗（自动生成任务 主题/情绪/风格）：交互与乐器选择器一致——分组 chips 点选、暂存编辑「确定」才应用；
-         「随机」（完整选项池）与具体选项互斥（后点者生效）：选具体选项=运行时从所选随机挑一个 -->
+    <!-- 创作选项选择弹窗（自动生成任务 主题/情绪/风格/接口协议）：交互与乐器选择器一致——分组 chips 点选、暂存编辑「确定」才应用；
+         「随机」与具体选项互斥（后点者生效）：选具体选项=运行时从所选随机挑一个；随机=完整选项池/全部协议随机 -->
     <el-dialog
       v-model="creativeDialogVisible"
       :title="`选择${CREATIVE_FIELD_LABELS[creativeField]}`"
@@ -583,28 +583,17 @@
       append-to-body
     >
       <div class="instrument-dialog-body">
-        <div class="instrument-group">
-          <div class="instrument-group-label">随机</div>
-          <div class="instrument-options">
-            <button
-              type="button"
-              class="instrument-chip"
-              :class="{ 'instrument-chip--active': creativeDraft.includes(CREATIVE_RANDOM) }"
-              @click="toggleCreativeDraft(CREATIVE_RANDOM)"
-            >随机（完整选项池）</button>
-          </div>
-        </div>
         <div v-for="group in creativeGroups" :key="group.label" class="instrument-group">
           <div class="instrument-group-label">{{ group.label }}</div>
           <div class="instrument-options">
             <button
-              v-for="o in group.styles"
-              :key="o"
+              v-for="o in group.options"
+              :key="o.value"
               type="button"
               class="instrument-chip"
-              :class="{ 'instrument-chip--active': creativeDraft.includes(o) }"
-              @click="toggleCreativeDraft(o)"
-            >{{ o }}</button>
+              :class="{ 'instrument-chip--active': creativeDraft.includes(o.value) }"
+              @click="toggleCreativeDraft(o.value)"
+            >{{ o.label }}</button>
           </div>
         </div>
       </div>
@@ -1057,19 +1046,23 @@
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
-            <el-form-item label="接口协议">
-              <el-select v-model="autoGenForm.protocolId" style="width: 100%" placeholder="默认协议" clearable>
-                <el-option
-                  v-for="p in protocolOptions"
-                  :key="p.id"
-                  :label="p.defaultModel ? `${p.name}（默认）` : p.name"
-                  :value="p.id"
-                />
-              </el-select>
-            </el-form-item>
-          </el-col>
         </el-row>
+        <!-- 接口协议与其他多选 picker（主题/情绪/风格/乐器）一致独占整行：半宽列内协议名标签与占位文案过于拥挤 -->
+        <el-form-item label="接口协议">
+          <div class="instrument-picker" @click="openCreativeDialog('protocolId')">
+            <el-tag
+              v-for="p in autoGenForm.protocolId"
+              :key="p"
+              size="small"
+              closable
+              @close="removeCreativeValue('protocolId', p)"
+            >{{ protocolTagLabel(p) }}</el-tag>
+            <span v-if="!autoGenForm.protocolId.length" class="instrument-picker-placeholder">
+              点击选择接口协议（可多选），或留空用默认协议
+            </span>
+          </div>
+          <div class="form-hint">音乐生成所用协议（多选时每次触发从所选随机选一个）</div>
+        </el-form-item>
         <el-form-item label="启用">
           <el-switch v-model="autoGenForm.enabled" />
           <span class="auto-gen-unit">停用后不再自动触发</span>
@@ -2360,17 +2353,35 @@ const stopAlignPolling = (id: string) => {
   }
 }
 
-/** 对齐完成提示聚合缓冲：对齐轮询按曲目各自独立定时器、无自然批次，短窗口（1.5 秒）收集后合并为一条提示——多首同时对齐完成不再堆叠消息 */
+/** 对齐完成提示聚合：对齐任务在 STARS 端串行处理、每首各自独立轮询（3 秒间隔）、无自然批次——
+ *  即使服务端几乎同时完成，前端检测也会因轮询间隔错开，短窗口会把同一批拆成多条。
+ *  改为「收尾式聚合」：仍有对齐轮询在进行（其他曲目未完成）就暂缓，待全部对齐结束后合并为一条提示；
+ *  兜底：暂缓超过上限仍照常弹出，避免对齐任务久拖时长时间静默 */
 const alignDoneNames: string[] = []
 let alignNotifyTimer: ReturnType<typeof setTimeout> | null = null
+let alignNotifyWaitSince = 0
+const ALIGN_NOTIFY_MAX_WAIT_MS = 30_000
+const flushAlignDoneNotify = () => {
+  if (alignNotifyTimer) {
+    clearTimeout(alignNotifyTimer)
+    alignNotifyTimer = null
+  }
+  const names = alignDoneNames.splice(0)
+  if (names.length) ElMessage.success(formatBatchDone('歌词时间轴对齐完成', names))
+}
 const queueAlignDoneNotify = (name: any) => {
   alignDoneNames.push(name)
   if (alignNotifyTimer) return
-  alignNotifyTimer = setTimeout(() => {
-    alignNotifyTimer = null
-    const names = alignDoneNames.splice(0)
-    if (names.length) ElMessage.success(formatBatchDone('歌词时间轴对齐完成', names))
-  }, 1500)
+  alignNotifyWaitSince = Date.now()
+  const schedule = () => {
+    // 还有其他曲目在对齐（轮询定时器仍在）：每秒复查，等其完成并入同一条提示
+    if (alignPollTimers.size > 0 && Date.now() - alignNotifyWaitSince < ALIGN_NOTIFY_MAX_WAIT_MS) {
+      alignNotifyTimer = setTimeout(schedule, 1000)
+      return
+    }
+    flushAlignDoneNotify()
+  }
+  schedule()
 }
 
 /** 轮询单曲目对齐状态：同步列表行与歌词弹窗状态；终态时停止轮询并提示 */
@@ -2640,25 +2651,51 @@ const formatLanguage = (lang?: string | null) => {
 const CREATIVE_RANDOM = '__random__'
 /** 创作选项展示：哨兵值显示为「随机」 */
 const formatCreativeValue = (v?: string | null) => (!v ? '' : v === CREATIVE_RANDOM ? '随机' : v)
-/** 主题/情绪/风格存储值 → 表单多选数组（「、」连接的多选/哨兵/空） */
-const parseCreativeSelection = (v?: string | null) =>
-  (!v ? [] : v === CREATIVE_RANDOM ? [CREATIVE_RANDOM] : v.split('、').filter(Boolean))
+/** 主题/情绪/风格/接口协议存储值 → 表单多选数组（「、」连接的多选/哨兵/空）；数值容错（旧后端 protocolId 按数字返回） */
+const parseCreativeSelection = (v?: string | number | null) => {
+  if (v == null) return []
+  const text = String(v).trim()
+  if (!text) return []
+  return text === CREATIVE_RANDOM ? [CREATIVE_RANDOM] : text.split('、').filter(Boolean)
+}
 /** 表单多选数组 → 主题/情绪/风格存储值：空=未设置，哨兵优先（与具体选项互斥），多选「、」连接（与乐器同约定） */
 const joinCreativeSelection = (values: string[]) =>
   (!values.length ? '' : values.includes(CREATIVE_RANDOM) ? CREATIVE_RANDOM : values.join('、'))
 
-/* ---- 创作选项选择弹窗（主题/情绪/风格）：交互与乐器选择器一致（分组 chips 点选、暂存「确定」才应用） ---- */
-/** 当前编辑的字段、弹窗显隐与暂存草稿 */
+/* ---- 创作选项选择弹窗（主题/情绪/风格/接口协议）：交互与乐器选择器一致（分组 chips 点选、暂存「确定」才应用） ---- */
+/** 当前编辑的字段（autoGenForm 键名）、弹窗显隐与暂存草稿 */
 const creativeDialogVisible = ref(false)
-const creativeField = ref<'theme' | 'mood' | 'style'>('theme')
+const creativeField = ref<'theme' | 'mood' | 'style' | 'protocolId'>('theme')
 const creativeDraft = ref<string[]>([])
-const CREATIVE_FIELD_LABELS: Record<'theme' | 'mood' | 'style', string> = { theme: '歌曲主题', mood: '歌曲情绪', style: '音乐风格' }
-const creativeGroups = computed(() =>
-  creativeField.value === 'theme' ? MUSIC_THEME_GROUPS
+const CREATIVE_FIELD_LABELS: Record<'theme' | 'mood' | 'style' | 'protocolId', string> = { theme: '歌曲主题', mood: '歌曲情绪', style: '音乐风格', protocolId: '接口协议' }
+/** 弹窗选项组：「随机」组 + 当前字段选项（label 展示、value 存储）；接口协议选项来自协议档案列表（value=档案 ID 字符串） */
+const creativeGroups = computed(() => {
+  const randomGroup = {
+    label: '随机',
+    options: [{
+      label: creativeField.value === 'protocolId' ? '随机（全部协议）' : '随机（完整选项池）',
+      value: CREATIVE_RANDOM
+    }]
+  }
+  if (creativeField.value === 'protocolId') {
+    return [randomGroup, {
+      label: '协议档案',
+      options: protocolOptions.value.map((p) => ({
+        label: p.name + (p.defaultModel ? '（默认）' : ''),
+        value: String(p.id)
+      }))
+    }]
+  }
+  const groups = creativeField.value === 'theme' ? MUSIC_THEME_GROUPS
     : creativeField.value === 'mood' ? MUSIC_MOOD_GROUPS
-    : MUSIC_STYLE_GROUPS)
+    : MUSIC_STYLE_GROUPS
+  return [randomGroup, ...groups.map((g) => ({
+    label: g.label,
+    options: g.styles.map((s) => ({ label: s, value: s }))
+  }))]
+})
 
-const openCreativeDialog = (field: 'theme' | 'mood' | 'style') => {
+const openCreativeDialog = (field: 'theme' | 'mood' | 'style' | 'protocolId') => {
   creativeField.value = field
   creativeDraft.value = [...autoGenForm.value[field]]
   creativeDialogVisible.value = true
@@ -2682,7 +2719,7 @@ const confirmCreativeSelection = () => {
 }
 
 /** picker 盒移除单个选项（与 removeInstrument 同语义） */
-const removeCreativeValue = (field: 'theme' | 'mood' | 'style', value: string) => {
+const removeCreativeValue = (field: 'theme' | 'mood' | 'style' | 'protocolId', value: string) => {
   const idx = autoGenForm.value[field].indexOf(value)
   if (idx >= 0) autoGenForm.value[field].splice(idx, 1)
 }
@@ -2714,7 +2751,7 @@ const autoGenForm = ref({
   durationSec: undefined as number | undefined,
   intervalMin: 60,
   language: 'auto',
-  protocolId: undefined as number | undefined,
+  protocolId: [] as string[],
   enabled: true
 })
 
@@ -2755,7 +2792,7 @@ const openAutoGenForm = (task?: any, asCopy = false) => {
         durationSec: task.durationSec ?? undefined,
         intervalMin: task.intervalMin ?? 60,
         language: task.language || 'auto',
-        protocolId: task.protocolId ?? undefined,
+        protocolId: parseCreativeSelection(task.protocolId),
         enabled: task.enabled !== false
       }
     : {
@@ -2772,7 +2809,7 @@ const openAutoGenForm = (task?: any, asCopy = false) => {
         durationSec: undefined,
         intervalMin: 60,
         language: 'auto',
-        protocolId: undefined,
+        protocolId: [],
         enabled: true
       }
   autoGenFormVisible.value = true
@@ -2800,7 +2837,7 @@ const saveAutoGenTask = async () => {
       lyricsMode: autoGenForm.value.lyricsMode,
       durationSec: autoGenForm.value.durationSec,
       language: autoGenForm.value.language.trim() || undefined,
-      protocolId: autoGenForm.value.protocolId,
+      protocolId: joinCreativeSelection(autoGenForm.value.protocolId) || undefined,
       intervalMin: autoGenForm.value.intervalMin ?? 60,
       enabled: autoGenForm.value.enabled
     }
@@ -2906,18 +2943,21 @@ const openRunDetail = (row: any) => {
 }
 
 /** 运行详情展示：聊天模型 ID → 名称（模型列表查不到时回退显示 ID） */
-const chatModelLabel = (id?: number | null) => {
+const chatModelLabel = (id?: string | number | null) => {
   if (id == null) return '系统默认'
   const m = chatModels.value.find((x: any) => Number(x.id) === Number(id))
   return m?.name || `ID ${id}`
 }
 
-/** 运行详情展示：协议 ID → 名称（协议列表查不到时回退显示 ID） */
-const protocolLabel = (id?: number | null) => {
+/** 协议 ID → 名称（运行详情与任务 picker 标签共用；协议列表查不到时回退显示 ID） */
+const protocolLabel = (id?: string | number | null) => {
   if (id == null) return '默认协议'
   const p = protocolOptions.value.find((x) => Number(x.id) === Number(id))
   return p?.name || `ID ${id}`
 }
+
+/** 任务接口协议 picker 标签：「随机」哨兵显示为随机，协议 ID 显示名称 */
+const protocolTagLabel = (v: string) => (v === CREATIVE_RANDOM ? '随机' : protocolLabel(v))
 
 /** 任务操作下拉菜单命令分发（运行记录/复制/删除；编辑已提升为行内按钮） */
 const handleAutoGenTaskCommand = (command: string, task: any) => {
@@ -3244,6 +3284,11 @@ onUnmounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  /* 全局 .el-dialog__footer 为 justify-content: flex-end 的 flex 容器：不加 flex:1 时
+     本容器收缩为内容宽、整体贴右（计数与按钮挤在一起）；撑满全宽后 space-between
+     才能把计数分到最左、按钮留在最右（乐器/创作选项两个弹窗共用，口径一致） */
+  flex: 1;
+  min-width: 0;
 }
 
 .instrument-dialog-count {

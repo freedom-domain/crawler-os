@@ -392,7 +392,7 @@ CREATE TABLE IF NOT EXISTS ai_music_auto_gen_task (
     lyrics_mode VARCHAR(16) NOT NULL DEFAULT 'ARRANGE' COMMENT '歌词模式（预置歌词时生效）：ARRANGE=文字不变、AI 仅改编排；REWRITE=文字作参考、AI 生成新内容并编排',
     duration_sec INT NULL COMMENT '时长（秒），NULL 用 AI 推荐时长',
     language VARCHAR(16) NULL COMMENT '歌词语言代码，NULL 按所选模型默认',
-    protocol_id BIGINT NULL COMMENT '协议档案 ID，NULL 使用默认协议',
+    protocol_id VARCHAR(512) NULL COMMENT '协议档案 ID（可多选「、」连接，触发时从所选随机挑一个；__random__=全部协议随机；NULL=默认协议）',
     interval_min INT NOT NULL DEFAULT 60 COMMENT '生成间隔（分钟）：距上次触发达到该间隔即再次触发',
     enabled TINYINT NOT NULL DEFAULT 1 COMMENT '是否启用：1=启用（周期性自动生成）0=停用',
     last_run_time DATETIME NULL COMMENT '上次触发时间（NULL 表示尚未触发，到期即触发）',

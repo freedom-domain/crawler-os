@@ -15,6 +15,7 @@ import com.collect.ai.rag.dto.MusicAutoGenTaskResponse;
 import com.collect.ai.rag.dto.MusicAutoGenTaskRunResponse;
 import com.collect.ai.rag.dto.MusicGenerationResponse;
 import com.collect.ai.rag.dto.MusicGenerateRequest;
+import com.collect.ai.rag.dto.MusicProtocolResponse;
 import com.collect.common.exception.BizException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -24,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -70,6 +72,8 @@ public class MusicAutoGenTaskService {
     private final AiMusicAutoGenTaskRunMapper runMapper;
     private final MusicGenerationService musicGenerationService;
     private final RagService ragService;
+    /** 协议档案服务：任务接口协议「随机」选项从全部协议池随机挑选（与前端任务选项同池） */
+    private final MusicProtocolService musicProtocolService;
     private final MusicProperties musicProperties;
 
     /** 防止上一轮扫描尚未结束时下一轮重复触发 */
@@ -263,7 +267,6 @@ public class MusicAutoGenTaskService {
         run.setChatModelId(task.getChatModelId());
         run.setDurationSec(task.getDurationSec());
         run.setLanguage(task.getLanguage());
-        run.setProtocolId(task.getProtocolId());
         try {
             // 「随机」/多选选项解析：__random__ 哨兵从选项池随机挑一个；多选（「、」连接）从所选选项随机挑一个
             String theme = MusicCreativeOptions.resolveOne(task.getTheme(), MusicCreativeOptions.THEMES);
@@ -272,6 +275,10 @@ public class MusicAutoGenTaskService {
             run.setTheme(theme);
             run.setMood(mood);
             run.setStyle(style);
+            // 接口协议解析：__random__ 从全部协议随机挑一个（与前端任务选项同池）；多选（协议 ID「、」连接）
+            // 从所选随机挑一个；单值即该值；空=默认协议（null）。运行记录快照解析后的确切协议 ID
+            Long protocolId = resolveProtocol(task.getProtocolId());
+            run.setProtocolId(protocolId);
             // 预置歌词处理模式（仅填写了预置歌词时生效）：ARRANGE=文字保持不变、AI 仅改编排；
             // REWRITE=文字作参考、AI 生成新内容；留空由 AI 自由创作
             boolean presetLyrics = StringUtils.hasText(task.getLyrics());
@@ -309,7 +316,7 @@ public class MusicAutoGenTaskService {
             request.setLyrics(lyrics);
             request.setDurationSec(task.getDurationSec() != null ? task.getDurationSec() : assist.getDurationSec());
             request.setLanguage(task.getLanguage());
-            request.setProtocolId(task.getProtocolId());
+            request.setProtocolId(protocolId);
             request.setSeed(seed);
             MusicGenerationResponse generation = musicGenerationService.generate(
                     task.getUserId(), request, MusicGenerationService.SOURCE_TASK);
@@ -376,6 +383,37 @@ public class MusicAutoGenTaskService {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /**
+     * 解析接口协议：__random__ 从全部协议档案随机挑一个（与前端任务选项同池）；
+     * 多选值（协议 ID「、」连接）从所选随机挑一个（非数值 ID 跳过）；单值即该值；
+     * 空返回 null（用默认协议）。
+     */
+    private Long resolveProtocol(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        String trimmed = value.trim();
+        List<Long> candidates;
+        if (MusicCreativeOptions.RANDOM.equals(trimmed)) {
+            candidates = musicProtocolService.listAll().stream().map(MusicProtocolResponse::getId).toList();
+        } else {
+            candidates = new ArrayList<>();
+            for (String part : trimmed.split("、")) {
+                String item = part.trim();
+                if (item.isEmpty()) continue;
+                try {
+                    candidates.add(Long.parseLong(item));
+                } catch (NumberFormatException ignored) {
+                    // 非数值 ID 跳过（脏数据），不影响其余所选
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        return candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
     }
 
     /** 歌词模式归一化：空/未知值回退 ARRANGE（文字保持不变、AI 仅改编排） */

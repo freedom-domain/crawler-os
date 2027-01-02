@@ -33,8 +33,8 @@ public class MusicAutoGenTaskRequest {
     private Integer durationSec;
     /** 歌词语言代码，空按所选模型默认 */
     private String language;
-    /** 协议档案 ID（可选），空使用默认协议 */
-    private Long protocolId;
+    /** 协议档案 ID（可选；可多选「、」连接，触发时从所选随机挑一个；__random__=全部协议随机；空使用默认协议） */
+    private String protocolId;
     /** 生成间隔（分钟），必填，1 分钟 ~ 1 周 */
     private Integer intervalMin;
     /** 是否启用（缺省启用） */

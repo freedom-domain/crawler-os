@@ -253,7 +253,7 @@ export const createMusicAutoGenTask = (data: {
   prompt?: string
   durationSec?: number
   language?: string
-  protocolId?: number
+  protocolId?: string
   intervalMin: number
   enabled?: boolean
 }) => request.post('/ai/music/auto-gen-tasks', data)
@@ -267,7 +267,7 @@ export const updateMusicAutoGenTask = (id: number, data: {
   prompt?: string
   durationSec?: number
   language?: string
-  protocolId?: number
+  protocolId?: string
   intervalMin: number
   enabled?: boolean
 }) => request.put(`/ai/music/auto-gen-tasks/${id}`, data)

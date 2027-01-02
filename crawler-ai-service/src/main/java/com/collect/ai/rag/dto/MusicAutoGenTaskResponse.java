@@ -21,7 +21,8 @@ public class MusicAutoGenTaskResponse {
     private String lyricsMode;
     private Integer durationSec;
     private String language;
-    private Long protocolId;
+    /** 协议档案 ID（可多选「、」连接/__random__ 哨兵；触发时从所选随机挑一个；空=默认协议） */
+    private String protocolId;
     private Boolean enabled;
     private Integer intervalMin;
     /** 上次触发时间（null 表示尚未触发） */
